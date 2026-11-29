@@ -110,6 +110,11 @@ jobs:
       - name: Check incoming SSH connection snapshot
         if: runner.os == 'Linux'
         run: python3 tests/fixtures/ssh-connections.test.py
+      - name: Check application repository access
+        if: runner.os == 'Linux'
+        run: |
+          python3 tests/fixtures/app-deploy.test.py
+          python3 tests/fixtures/app-deploy-access.test.py
       - name: Check proxy workspace policy
         if: runner.os == 'Linux'
         run: python3 tests/fixtures/proxy-workspace.test.py

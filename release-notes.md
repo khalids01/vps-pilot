@@ -1,9 +1,6 @@
-# VPS Pilot 0.2.21
+# VPS Pilot 0.2.22
 
-- Upgrade **Deploy new app** with GitHub deploy-key setup, repository cloning, optional clone folder names, example-based environment editing, and editable install/build commands.
-- Save multiple app workflows and deploy selected apps sequentially through PM2, with port, process-name, and repository-ownership checks.
-- Add **Server Info** with copyable A/AAAA DNS records, provider address overrides, and explicit DNS checks.
-- Create reviewed app-domain configuration drafts for Nginx, Caddy, and Traefik, including local Docker and Podman proxies and upstream reachability checks.
-- Keep generated-manager configurations protected and use the existing themed controls across desktop and narrow layouts.
-
-Deployment command output is withheld to protect environment secrets. Real Podman integration testing covers rootless deployments; rootful Podman still requires separate VM certification.
+- Fix GitHub repository access testing when GitHub’s public host-key metadata exceeds 64 KB, while keeping a bounded download and strict SSH host verification.
+- Show clear errors for missing or rejected deploy keys, API rate limits, TLS/DNS problems and blocked GitHub connections. Deploy-key access does not require GitHub account login inside VPS Pilot.
+- Accept accessible empty repositories and repair interrupted app-owned host-key caches safely.
+- Clear previously verified access after a failed retest and bound access checks separately from long deployments.

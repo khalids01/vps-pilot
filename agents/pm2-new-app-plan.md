@@ -82,3 +82,26 @@ visible. Failure does not undo successful migrations or kill unrelated processes
 Port checks cannot exclude external-administrator races or inspect another user's
 rootless container engine. Saved workflows/domain records are intent, not proof of
 a running deployment, DNS propagation, HTTP health or certificate validity.
+
+
+## GitHub access correction — 2026-11-29
+
+The 64 KiB `/meta` response bound rejected GitHub's large IP-range metadata before
+repository authentication. Bound the response at 2 MiB, project/validate only SSH
+keys, refuse redirects/TLS failures and atomically publish owner-only trust files.
+Reuse valid cached keys; repair incomplete app-owned cache content only via
+verified HTTPS. Never replace a valid cached key after SSH host verification fails.
+
+Access failures now distinguish API throttling, missing deploy keys, key rejection,
+repository authorization, TLS, DNS and network errors using fixed messages without
+raw helper output. Empty Git repositories are accessible even without HEAD. Disable
+interactive credential-helper prompts, bound native access operations at two
+minutes and clear stale UI verification after a failed retest.
+
+Offline regressions cover large/oversized/invalid metadata, cached trust, stale
+writes, missing keys, unsafe paths and redacted errors. An isolated rootless
+OpenSSH/Git fixture verifies the complete oversized-metadata → SSH authentication
+→ empty-repository test → clone → later repository-local Git access path, rejects
+an unauthorized key and refuses an actual server host-key mismatch. A separate
+read-only check verifies a public GitHub HTTPS repository without credentials.
+No important VPS or private GitHub repository was accessed for testing.

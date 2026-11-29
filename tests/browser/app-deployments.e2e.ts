@@ -27,7 +27,7 @@ test.beforeEach(async ({ page }) => {
           const request = reviews.get(args.reviewId); if (!request) throw "Expired"; reviews.delete(args.reviewId);
           calls.push({ operation: request.operation, name: request.app.name, app: request.app });
           if (request.operation === "key") return { publicKey: "ssh-ed25519 Zml4dHVyZQ== fixture-public-key" };
-          if (request.operation === "test") return { message: "Repository access verified." };
+          if (request.operation === "test") { if (w.__accessFailure) throw "GitHub rejected this deploy key. Add the displayed public key to this exact repository’s Deploy keys."; return { message: "Repository access verified." }; }
           if (request.operation === "prepare") return { examples: ["apps/api/.env.example"], packageManager: "bun", suggestedCommands: ["bun install --frozen-lockfile", "bun run build"], suggestedLaunch: "bun run start" };
           if (request.operation === "deploy") {
             for (let step = 0; step < request.app.commands.length + 4; step++) {
@@ -168,4 +168,23 @@ test("Podman app-domain drafts preserve existing routes and reject container loc
   await approval.getByRole("button", { name: "Save & apply", exact: true }).click();
   await expect(proxy.getByRole("status")).toContainText("Backup saved");
   await page.screenshot({ path: "/tmp/vps-pilot-domain-route.png" });
+});
+
+
+test("a failed repository retest clears verified access before clone preparation", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "PM2", exact: true }).click();
+  await page.getByRole("button", { name: "Deploy new app", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("GitHub repository", { exact: true }).fill("https://github.com/example/web");
+  await dialog.getByLabel("Parent directory", { exact: true }).fill("/home/deployer/apps");
+  await dialog.getByRole("button", { name: "Test repository access", exact: true }).click();
+  await dialog.getByRole("button", { name: "2. Setup", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "Clone / prepare repository", exact: true })).toBeEnabled();
+  await dialog.getByRole("button", { name: "1. Repository", exact: true }).click();
+  await page.evaluate(() => { (window as any).__accessFailure = true; });
+  await dialog.getByRole("button", { name: "Test repository access", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toContainText("GitHub rejected this deploy key");
+  await dialog.getByRole("button", { name: "2. Setup", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "Clone / prepare repository", exact: true })).toBeDisabled();
 });

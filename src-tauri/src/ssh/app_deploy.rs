@@ -277,7 +277,9 @@ pub async fn ssh_app_apply(
         .map_err(|_| "Cannot open deployment channel.")?
     };
     let payload = serde_json::to_vec(&request).map_err(|_| "Invalid deployment request.")?;
-    let result = timeout(Duration::from_secs(1800), async {
+    let access_only = matches!(request.operation, Operation::Key | Operation::Test);
+    let budget = Duration::from_secs(if access_only { 120 } else { 1800 });
+    let result = timeout(budget, async {
         channel
             .exec(
                 true,
@@ -341,7 +343,11 @@ pub async fn ssh_app_apply(
     }
     let _ = channel.close().await;
     result.map_err(|_| {
-        "Deployment timed out. Remote work may continue; inspect before retrying.".to_string()
+        if access_only {
+            "GitHub access check timed out. Check the VPS network and deploy-key setup, then test again.".to_string()
+        } else {
+            "Deployment timed out. Remote work may continue; inspect before retrying.".to_string()
+        }
     })?
 }
 

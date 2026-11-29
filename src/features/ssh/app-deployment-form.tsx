@@ -123,6 +123,7 @@ export function AppDeploymentForm({
       return;
     }
     setBusy(true);
+    if (kind === "test" || kind === "key") setVerified(false);
     setError("");
     setNotice("");
     try {
@@ -379,8 +380,9 @@ export function AppDeploymentForm({
                 {app.deployKey ? (
                   <>
                     <p className="text-xs text-muted-foreground">
-                      Creates an unattended key on this VPS for this repository.
-                      The private key stays on the server.
+                      Add the public key to this repository’s GitHub Deploy
+                      keys, then test access. The private key stays on this VPS;
+                      no GitHub account login is needed here.
                     </p>
                     <div className="flex flex-wrap gap-2">
                       <Button

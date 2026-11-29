@@ -2,10 +2,12 @@
 Only public key / bounded progress projections leave this process; never key bytes,
 repository files, package output or application environment values.
 """
+import base64
 import contextlib
 import ctypes
 import fcntl
 import hashlib
+import http.client
 import ipaddress
 import json
 import os
@@ -17,14 +19,20 @@ import shutil
 import signal
 import socket
 import stat
+import ssl
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 
 
 class Refused(Exception):
+    pass
+
+
+class CommandTimedOut(Refused):
     pass
 
 
@@ -90,11 +98,13 @@ def command(args, env=None, cwd=None, seconds=45):
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     result = bytearray()
     poll = selectors.DefaultSelector()
+    finished = False
     try:
         poll.register(process.stdout, selectors.EVENT_READ)
         deadline = time.monotonic() + seconds
         while poll.get_map():
-            require(time.monotonic() < deadline, 'Command timed out; inspect the deployment before retrying.')
+            if time.monotonic() >= deadline:
+                raise CommandTimedOut('Command timed out; inspect the deployment before retrying.')
             for key, _ in poll.select(.2):
                 data = os.read(key.fileobj.fileno(), 8192)
                 if not data:
@@ -103,11 +113,12 @@ def command(args, env=None, cwd=None, seconds=45):
                 result.extend(data)
                 require(len(result) <= 4 * 1024 * 1024, 'Command output exceeded its limit; inspect the deployment.')
         code = process.wait(timeout=3)
+        finished = True
         return code, bytes(result)
     finally:
         poll.close()
         process.stdout.close()
-        if process.poll() is None:
+        if not finished:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(process.pid, signal.SIGTERM)
             try:
@@ -128,21 +139,28 @@ def context():
     home = pathlib.Path.home()
     roots = sorted((home / '.nvm/versions/node').glob('*/bin'), reverse=True)
     roots += [home / '.bun/bin', home / '.local/bin', home / '.npm-global/bin', pathlib.Path('/usr/local/bin'), pathlib.Path('/usr/bin'), pathlib.Path('/bin')]
-    env = {**os.environ, 'PATH': ':'.join(map(str, roots)), 'GIT_TERMINAL_PROMPT': '0', 'NO_COLOR': '1'}
+    env = {**os.environ, 'PATH': ':'.join(map(str, roots)), 'GIT_TERMINAL_PROMPT': '0', 'GIT_ASKPASS': '/bin/false', 'SSH_ASKPASS': '/bin/false', 'SSH_ASKPASS_REQUIRE': 'never', 'GCM_INTERACTIVE': 'never', 'NO_COLOR': '1'}
     # mkdir only our own immediate namespace; do not touch user SSH configuration.
     namespace = private_dir(home / '.vps-pilot-deploy')
     return home, env, namespace
 
 
 def key_info(owner_repo, namespace, env, create=False):
+    require(shutil.which('ssh-keygen', path=env.get('PATH')), 'OpenSSH client tools (ssh and ssh-keygen) must be installed on this VPS to use deploy keys.')
     keydir = namespace / hashlib.sha256(owner_repo.lower().encode()).hexdigest()
     if create:
         private_dir(keydir)
     else:
+        require(os.path.lexists(keydir), 'Create/show the deploy key first, then add its public key to this repository in GitHub Settings → Deploy keys.')
         no_links(keydir)
+        info = keydir.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o077, 'Unsafe deployment metadata directory.')
     key = keydir / 'id_ed25519'
+    if not create:
+        require(os.path.lexists(key), 'Create/show the deploy key first, then add its public key to this repository in GitHub Settings → Deploy keys.')
     if create and not key.exists():
         require(not key.is_symlink() and not (keydir / 'id_ed25519.pub').exists(), 'Existing deploy key files need manual review.')
+        require(shutil.which('ssh-keygen', path=env.get('PATH')), 'OpenSSH client tools (ssh and ssh-keygen) must be installed on this VPS before creating deploy keys.')
         checked(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'vps-pilot:' + owner_repo, '-f', str(key)], env=env)
         os.chmod(keydir / 'id_ed25519.pub', 0o600)
     private_file(key)
@@ -151,25 +169,139 @@ def key_info(owner_repo, namespace, env, create=False):
     return keydir, key, public + ' vps-pilot:' + owner_repo
 
 
+GITHUB_META_URL = 'https://api.github.com/meta'
+GITHUB_META_LIMIT = 2 * 1024 * 1024
+HOST_CACHE_LIMIT = 128 * 1024
+
+
+class NoGithubRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, file, code, message, headers, url):
+        raise Refused('GitHub host-key source redirected unexpectedly. No host keys were changed.')
+
+
+def validate_host_keys(keys):
+    require(isinstance(keys, list) and 0 < len(keys) <= 10, 'GitHub host-key response is invalid. No host keys were changed.')
+    for key in keys:
+        require(isinstance(key, str) and len(key) <= 8192 and re.fullmatch(r'(?:ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256) [A-Za-z0-9+/=]+', key), 'GitHub host-key response is invalid. No host keys were changed.')
+        try:
+            decoded = base64.b64decode(key.split(' ')[1], validate=True)
+            kind = key.split(' ')[0].encode('ascii')
+            require(len(decoded) >= 4 + len(kind) and int.from_bytes(decoded[:4], 'big') == len(kind) and decoded[4:4+len(kind)] == kind, 'GitHub host-key response is invalid. No host keys were changed.')
+        except (ValueError, TypeError):
+            raise Refused('GitHub host-key response is invalid. No host keys were changed.') from None
+    return keys
+
+
+def fetch_github_host_keys():
+    # /meta also contains large IP-range lists. The former 64 KiB bound rejected
+    # valid responses before repository authentication was even attempted.
+    request = urllib.request.Request(GITHUB_META_URL, headers={'User-Agent': 'VPS-Pilot', 'Accept': 'application/vnd.github+json'})
+    try:
+        opener = urllib.request.build_opener(NoGithubRedirect())
+        with opener.open(request, timeout=15) as response:
+            require(response.geturl() == GITHUB_META_URL and response.getcode() == 200, 'GitHub host-key source returned an unexpected response. No host keys were changed.')
+            data = response.read(GITHUB_META_LIMIT + 1)
+        require(len(data) <= GITHUB_META_LIMIT, 'GitHub host-key response exceeds the 2 MiB safety limit. No host keys were changed.')
+    except urllib.error.HTTPError as error:
+        error.close()
+        if error.code in (403, 429):
+            raise Refused('GitHub public host-key lookup was rate-limited or blocked (HTTP ' + str(error.code) + '). No GitHub login is needed. Retry later or check this VPS’s HTTPS access to api.github.com.') from None
+        raise Refused('GitHub public host-key lookup failed (HTTP ' + str(error.code) + '). Retry later; no host keys were changed.') from None
+    except (urllib.error.URLError, OSError, TimeoutError, http.client.HTTPException) as error:
+        reason = getattr(error, 'reason', error)
+        if isinstance(reason, ssl.SSLCertVerificationError):
+            raise Refused('Cannot verify GitHub’s HTTPS certificate. Check the VPS clock and CA certificates; TLS verification remains enabled.') from None
+        raise Refused('Cannot fetch GitHub’s public host keys. Check this VPS’s DNS and outbound HTTPS access to api.github.com, then retry. No GitHub login is needed.') from None
+    try:
+        metadata = json.loads(data)
+    except (ValueError, UnicodeError, RecursionError):
+        raise Refused('GitHub returned invalid host-key metadata. No host keys were changed.') from None
+    require(isinstance(metadata, dict), 'GitHub returned invalid host-key metadata. No host keys were changed.')
+    return validate_host_keys(metadata.get('ssh_keys'))
+
+
+def read_host_cache(path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        raise Refused('Cannot safely read the GitHub host-key cache. Existing files were preserved.') from None
+    with os.fdopen(fd, 'rb') as file:
+        info = os.fstat(file.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and info.st_nlink == 1 and not info.st_mode & 0o077 and info.st_size <= HOST_CACHE_LIMIT, 'Unsafe GitHub host-key cache. Existing files were preserved.')
+        value = file.read(HOST_CACHE_LIMIT + 1)
+    require(len(value) <= HOST_CACHE_LIMIT, 'Unsafe GitHub host-key cache. Existing files were preserved.')
+    return value
+
+
+def known_hosts_file(keydir):
+    path = keydir / 'known_hosts'
+    original = read_host_cache(path) if os.path.lexists(path) else None
+    if original is not None:
+        try:
+            lines = original.decode('ascii').splitlines()
+            require(all(line.startswith('github.com ') for line in lines), 'Invalid cached host keys')
+            validate_host_keys([line[len('github.com '):] for line in lines])
+            return path
+        except (Refused, UnicodeError):
+            # An interrupted older write may have left an empty/invalid cache.
+            # Refresh only app-owned regular metadata through verified HTTPS.
+            pass
+    keys = fetch_github_host_keys()
+    temporary = keydir / ('known-hosts-' + os.urandom(12).hex() + '.tmp')
+    try:
+        write_private(temporary, ''.join('github.com ' + key + '\n' for key in keys))
+        if original is None:
+            try:
+                os.link(temporary, path, follow_symlinks=False)
+            except FileExistsError:
+                raise Refused('GitHub host-key cache changed during lookup. Test repository access again.') from None
+        else:
+            require(read_host_cache(path) == original, 'GitHub host-key cache changed during lookup. Existing files were preserved; test again.')
+            os.replace(temporary, path)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            temporary.unlink()
+    private_file(path)
+    return path
+
+
 def git_env(config, owner_repo, namespace, env):
     if not config['deployKey']:
         return env
+    require(shutil.which('ssh', path=env.get('PATH')), 'OpenSSH client tools (ssh and ssh-keygen) must be installed on this VPS to use deploy keys.')
     keydir, key, _ = key_info(owner_repo, namespace, env)
-    hosts = keydir / 'known_hosts'
-    # Trust GitHub's public host keys from its HTTPS-authenticated official meta
-    # endpoint, never an unauthenticated ssh-keyscan result or accept-new.
-    if not hosts.exists():
-        request = urllib.request.Request('https://api.github.com/meta', headers={'User-Agent': 'VPS-Pilot', 'Accept': 'application/vnd.github+json'})
-        with urllib.request.urlopen(request, timeout=15) as response:
-            require(response.geturl() == 'https://api.github.com/meta', 'GitHub host-key source redirected unexpectedly.')
-            data = response.read(65537)
-        require(len(data) <= 65536, 'GitHub host-key response exceeds its limit.')
-        keys = json.loads(data).get('ssh_keys', [])
-        require(isinstance(keys, list) and 0 < len(keys) <= 10 and all(isinstance(k, str) and re.fullmatch(r'(?:ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256) [A-Za-z0-9+/=]+', k) for k in keys), 'GitHub host-key response is invalid.')
-        write_private(hosts, ''.join('github.com ' + k + '\n' for k in keys))
-    private_file(hosts)
+    hosts = known_hosts_file(keydir)
     ssh = shlex.join(['ssh', '-F', '/dev/null', '-i', str(key), '-o', 'IdentitiesOnly=yes', '-o', 'IdentityAgent=none', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=' + str(hosts), '-o', 'GlobalKnownHostsFile=/dev/null', '-o', 'ConnectTimeout=15'])
     return {**env, 'GIT_SSH_COMMAND': ssh}
+
+
+def test_repository_access(config, owner_repo, env):
+    require(shutil.which('git', path=env.get('PATH')), 'Git is not installed for this VPS account. Install Git before testing repository access.')
+    ssh = config['deployKey'] or not config['repository'].startswith('https://')
+    if ssh:
+        require(shutil.which('ssh', path=env.get('PATH')), 'OpenSSH client tools must be installed on this VPS to test SSH repository access.')
+    url = 'git@github.com:' + owner_repo + '.git' if config['deployKey'] else config['repository']
+    try:
+        # No --exit-code HEAD: an accessible empty repository is still accessible.
+        code, output = command(['git', 'ls-remote', '--heads', '--', url], env=env, seconds=35)
+    except CommandTimedOut:
+        raise Refused('GitHub repository access timed out. Check this VPS’s DNS and outbound ' + ('SSH port 22' if ssh else 'HTTPS port 443') + ' access, then test again.') from None
+    if code == 0:
+        return
+    # Only recognize known diagnostics; never return raw Git/SSH/helper output,
+    # which may contain usernames, credential-helper details or secret values.
+    message = output.decode(errors='replace').lower()
+    if any(value in message for value in ('host key verification failed', 'remote host identification has changed', 'no ed25519 host key is known', 'no rsa host key is known')):
+        raise Refused('GitHub SSH host verification failed. Existing trust was not bypassed. Check the VPS host-key configuration before retrying.')
+    if 'permission denied' in message and 'publickey' in message:
+        raise Refused('GitHub rejected this deploy key. Add the displayed public key to this exact repository’s Settings → Deploy keys, then test again. No account login is required.' if config['deployKey'] else 'Existing SSH credentials were rejected by GitHub. Use a dedicated deploy key or fix this account’s noninteractive repository access.')
+    if 'repository not found' in message or 'authentication failed' in message or 'could not read username' in message or 'could not read password' in message or 'terminal prompts disabled' in message:
+        raise Refused('GitHub could not find the repository or authorize this key. Check the URL and add the public key to that exact repository’s Deploy keys.' if config['deployKey'] else 'This repository needs noninteractive credentials. Use a dedicated deploy key for a private GitHub repository, or configure existing server access; a browser login on your computer does not authenticate the VPS.')
+    if 'could not resolve' in message or 'name or service not known' in message or 'temporary failure in name resolution' in message:
+        raise Refused('The VPS could not resolve GitHub. Check its DNS configuration and test again.')
+    if any(value in message for value in ('connection timed out', 'connection refused', 'network is unreachable', 'no route to host', 'connection reset', 'connection closed')):
+        raise Refused('The VPS could not connect to GitHub over ' + ('SSH port 22' if ssh else 'HTTPS port 443') + '. Check its outbound firewall/network access. This is not a GitHub account-login prompt.')
+    raise Refused('GitHub repository access failed. Check the repository URL, the VPS network and whether this exact repository authorizes the selected key. Raw command output was withheld to protect credentials.')
 
 
 def destination(config, home):
@@ -426,11 +558,10 @@ def main(request):
             _, _, public = key_info(owner_repo, namespace, env, create=True)
             emit(status='result', publicKey=public)
             return
+        require(shutil.which('git', path=env.get('PATH')), 'Git is not installed for this VPS account. Install Git before testing or cloning a repository.')
         env = git_env(config, owner_repo, namespace, env)
         if operation == 'test':
-            url = 'git@github.com:' + owner_repo + '.git' if config['deployKey'] else config['repository']
-            code, _ = command(['git', 'ls-remote', '--exit-code', '--', url, 'HEAD'], env=env)
-            require(code == 0, 'Cannot read this repository. Add the public key to this exact repository, check the URL and test again.')
+            test_repository_access(config, owner_repo, env)
             emit(status='result', message='Repository access verified.')
             return
         folder = destination(config, home)
