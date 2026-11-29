@@ -128,3 +128,16 @@ startup beyond 15 seconds, crashes, wrong ports, stopped registration retry,
 occupied-port rejection, worker-thread child ownership and secret suppression.
 Offline tests cover identity replacement, lost ownership, numeric-ID-only stop,
 readiness stability and safe log classification. No important VPS was contacted.
+
+
+## Inline workflow environment values — 2026-11-29
+
+Workflow Setup now embeds the shared environment editor directly: actual key/value
+inputs and an open bulk dotenv paste area, rather than a filename-only entry and
+separate nested dialog. Users can draft values before cloning; repository
+preparation merges those draft values with the selected template/existing file.
+Repository/Setup navigation preserves the in-memory editor. Unsaved changes block
+final workflow review. The default destination becomes .env when values are entered.
+Save still uses the existing connection-bound SFTP review/commit, 0600 permissions,
+protected backups and stale-file checks. Values never enter workflow persistence.
+The existing standalone Manage env dialog keeps its original controls.

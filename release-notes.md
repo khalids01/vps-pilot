@@ -1,6 +1,6 @@
-# VPS Pilot 0.2.23
+# VPS Pilot 0.2.24
 
-- Execute PM2 runtime/package-manager commands with an explicit interpreter and verify executable, arguments and process identity.
-- Verify listeners across all runtime threads, including worker-spawned children, and allow up to 60 seconds for startup with three consecutive healthy checks.
-- Report crashes, exit codes, wrong ports and fixed startup-error categories without exposing application logs or secrets.
-- Stop only the verified workflow-owned process after failed startup, retain its registration for an explicit retry, and refresh the process list after failures.
+- Add visible key/value inputs and bulk .env paste directly to deployment workflow Setup.
+- Keep entered values in memory while preparing the repository and navigating between Repository and Setup.
+- Require a reviewed save to the VPS before completing a workflow with environment changes; never store values in workflow metadata or browser storage.
+- Keep existing environment-file editing, owner-only saves, backups and stale-file protection.

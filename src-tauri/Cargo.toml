@@ -1,6 +1,6 @@
 [package]
 name = "vps-pilot"
-version = "0.2.23"
+version = "0.2.24"
 description = "A desktop workspace for managing VPS servers."
 edition = "2021"
 [lib]

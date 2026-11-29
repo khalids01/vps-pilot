@@ -29,6 +29,9 @@ export function ProjectEnv({
   initialFilename = ".env",
   templatePath,
   allowRestart = true,
+  embedded = false,
+  ready = true,
+  onDirtyChange,
 }: {
   profile: ServerProfile;
   connectionId: string | null | undefined;
@@ -39,10 +42,15 @@ export function ProjectEnv({
   initialFilename?: string;
   templatePath?: string;
   allowRestart?: boolean;
+  embedded?: boolean;
+  ready?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const [filename, setFilename] = useState(initialFilename);
   const [file, setFile] = useState<RemoteText | null>(null);
-  const [base, setBase] = useState<EnvDocument | null>(null);
+  const [base, setBase] = useState<EnvDocument | null>(() =>
+    embedded ? parseEnv("") : null,
+  );
   const [entries, setEntries] = useState<EnvEntry[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -54,6 +62,7 @@ export function ProjectEnv({
   const [review, setReview] = useState<FileReview | null>(null);
   const [saved, setSaved] = useState(false);
   const alive = useRef(true);
+  const loadId = useRef(0);
   const token = useRef<string | null>(null);
   const pendingContent = useRef("");
   const source = {
@@ -65,6 +74,15 @@ export function ProjectEnv({
     !!base &&
     JSON.stringify(entries.map((e) => [e.key, e.value])) !==
       JSON.stringify(base.entries.map((e) => [e.key, e.value]));
+  const draftEntries = useRef(entries);
+  draftEntries.current = entries;
+  const hasEdits = dirty || !!paste.trim() || !!imported;
+  const draftDirty = useRef(hasEdits);
+  draftDirty.current = hasEdits;
+  useEffect(() => {
+    onDirtyChange?.(hasEdits);
+    if (hasEdits) setSaved(false);
+  }, [hasEdits, onDirtyChange]);
   const duplicates = entries
     .filter((e, i) => entries.some((a, j) => j !== i && a.key === e.key))
     .map((e) => e.key);
@@ -83,6 +101,9 @@ export function ProjectEnv({
       setError("Choose .env or a named .env file.");
       return;
     }
+    const generation = ++loadId.current;
+    const draft = embedded && draftDirty.current ? draftEntries.current : [];
+    setFile(null);
     setBusy(true);
     setError("");
     try {
@@ -91,33 +112,47 @@ export function ProjectEnv({
         path: `${folder.replace(/\/$/, "")}/${target}`,
       });
       const parsed = parseEnv(result.content);
-      if (!alive.current) return;
+      if (!alive.current || generation !== loadId.current) return;
       setFile(result);
       setBase(parsed);
+      let loaded = parsed.entries;
       if (result.revision === "missing" && templatePath) {
         const example = await filesApi.read(profile.id, templatePath);
-        if (!alive.current) return;
-        setEntries(parseEnv(example.content).entries);
-      } else setEntries(parsed.entries);
+        if (!alive.current || generation !== loadId.current) return;
+        loaded = parseEnv(example.content).entries;
+      }
+      for (const entry of draft) {
+        const existing = loaded.find((row) => row.key === entry.key);
+        loaded = existing
+          ? loaded.map((row) =>
+              row.id === existing.id ? { ...row, value: entry.value } : row,
+            )
+          : [...loaded, { ...entry, raw: "", start: 0, end: 0 }];
+      }
+      setEntries(loaded);
       setSaved(false);
     } catch (e) {
-      if (alive.current)
+      if (alive.current && generation === loadId.current)
         setError(e instanceof EnvError ? e.message : safeError(e));
     } finally {
-      if (alive.current) setBusy(false);
+      if (alive.current && generation === loadId.current) setBusy(false);
     }
   }
   const lifecycle = useRef({ load, onClose, profileId: profile.id });
   lifecycle.current.onClose = onClose;
+  lifecycle.current.load = load;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Reload and reject pending reviews when the remote source changes.
   useEffect(() => {
     alive.current = true;
-    void lifecycle.current.load(initialFilename);
+    setReview(null);
+    if (ready) void lifecycle.current.load(initialFilename);
     const hidden = () => {
       if (document.hidden) lifecycle.current.onClose();
     };
     document.addEventListener("visibilitychange", hidden);
     return () => {
       alive.current = false;
+      loadId.current += 1;
       pendingContent.current = "";
       document.removeEventListener("visibilitychange", hidden);
       if (token.current)
@@ -125,7 +160,14 @@ export function ProjectEnv({
           .reject(lifecycle.current.profileId, token.current)
           .catch(() => {});
     };
-  }, [initialFilename]);
+  }, [
+    initialFilename,
+    ready,
+    folder,
+    profile.id,
+    profile.revision,
+    connectionId,
+  ]);
   function previewPaste() {
     try {
       setImported(parseEnv(paste));
@@ -214,326 +256,350 @@ export function ProjectEnv({
       onClose();
     }
   }
+  const Footer = embedded ? "div" : DialogFooter;
+  const content = (
+    <>
+      {!embedded && (
+        <>
+          <DialogHeader>
+            <DialogTitle>Manage env · {name}</DialogTitle>
+          </DialogHeader>
+          <p className="break-all text-xs text-muted-foreground">
+            {profile.name} · {folder}
+          </p>
+          <div className="flex gap-2">
+            <Input
+              aria-label="Environment filename"
+              disabled={busy || dirty || !!review}
+              value={filename}
+              onChange={(e) => {
+                setFilename(e.target.value);
+                setFile(null);
+                setBase(null);
+                setEntries([]);
+                setSaved(false);
+              }}
+            />
+            <Button
+              variant="outline"
+              disabled={busy || dirty || !!review}
+              onClick={() => load()}
+            >
+              Open
+            </Button>
+          </div>
+        </>
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      {(file || embedded) && (
+        <>
+          <div className="space-y-2">
+            {entries.map((e) => (
+              <div
+                className="flex gap-2 sm:grid sm:grid-cols-[minmax(12rem,1fr)_minmax(0,2fr)_auto_auto]"
+                key={e.id}
+              >
+                <Input
+                  aria-label="Variable name"
+                  placeholder="Variable name"
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={busy || !!review}
+                  value={e.key}
+                  onChange={(ev) =>
+                    setEntries((old) =>
+                      old.map((a) =>
+                        a.id === e.id ? { ...a, key: ev.target.value } : a,
+                      ),
+                    )
+                  }
+                />
+                <textarea
+                  aria-label={`Value for ${e.key || "new variable"}`}
+                  placeholder="Value"
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={busy || !!review}
+                  className={`min-h-10 w-full min-w-0 rounded-md border bg-background px-3 py-2 text-sm ${revealed.includes(e.id) ? "" : "[-webkit-text-security:disc]"}`}
+                  value={e.value}
+                  onChange={(ev) =>
+                    setEntries((old) =>
+                      old.map((a) =>
+                        a.id === e.id ? { ...a, value: ev.target.value } : a,
+                      ),
+                    )
+                  }
+                />
+                <Button
+                  aria-label={`Show or hide ${e.key || "new variable"}`}
+                  variant="ghost"
+                  onClick={() =>
+                    setRevealed((old) =>
+                      old.includes(e.id)
+                        ? old.filter((id) => id !== e.id)
+                        : [...old, e.id],
+                    )
+                  }
+                >
+                  {revealed.includes(e.id) ? "Hide" : "Show"}
+                </Button>
+                <Button
+                  aria-label={`Remove ${e.key || "new variable"}`}
+                  variant="ghost"
+                  disabled={busy || !!review}
+                  onClick={() =>
+                    setEntries((old) => old.filter((a) => a.id !== e.id))
+                  }
+                >
+                  ×
+                </Button>
+              </div>
+            ))}
+          </div>
+          {duplicates.length > 0 && (
+            <p role="alert" className="text-xs text-destructive">
+              Duplicate keys: {[...new Set(duplicates)].join(", ")}
+            </p>
+          )}
+          <div className="flex gap-2">
+            <Button
+              variant="outline"
+              disabled={busy || !!review || entries.length >= 1000}
+              onClick={() =>
+                setEntries((old) => [
+                  ...old,
+                  {
+                    id: crypto.randomUUID(),
+                    key: "",
+                    value: "",
+                    raw: "",
+                    start: 0,
+                    end: 0,
+                  },
+                ])
+              }
+            >
+              Add variable
+            </Button>
+            {dirty && (
+              <Button
+                variant="ghost"
+                disabled={busy || !!review}
+                onClick={() => {
+                  setEntries(base?.entries ?? []);
+                  setPaste("");
+                  setImported(null);
+                }}
+              >
+                Discard changes
+              </Button>
+            )}
+          </div>
+          <details open={embedded || undefined}>
+            <summary className="cursor-pointer text-sm">Paste .env</summary>
+            <div className="space-y-2 pt-3">
+              <textarea
+                aria-label="Paste environment variables"
+                placeholder={"API_URL=https://example.com\nAPI_KEY=..."}
+                autoComplete="off"
+                spellCheck={false}
+                disabled={busy || !!review}
+                className={`min-h-32 w-full rounded-md border bg-background p-3 font-mono text-xs ${showPaste ? "" : "[-webkit-text-security:disc]"}`}
+                value={paste}
+                onChange={(e) => {
+                  setPaste(e.target.value);
+                  setImported(null);
+                }}
+              />
+              <div className="flex gap-2">
+                <Button variant="ghost" onClick={() => setShowPaste((v) => !v)}>
+                  {showPaste ? "Hide paste" : "Show paste"}
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={!paste.trim() || busy || !!review}
+                  onClick={previewPaste}
+                >
+                  Preview import
+                </Button>
+              </div>
+              {imported && (
+                <div className="space-y-2">
+                  {imported.duplicates.length > 0 ? (
+                    <>
+                      <p className="text-xs text-destructive">
+                        Repeated keys: {imported.duplicates.join(", ")}
+                      </p>
+                      <Button
+                        variant="outline"
+                        onClick={() => {
+                          const unique = imported.entries.filter(
+                            (e, i, all) =>
+                              !all.slice(i + 1).some((a) => a.key === e.key),
+                          );
+                          setImported({
+                            ...imported,
+                            entries: unique,
+                            duplicates: [],
+                          });
+                        }}
+                      >
+                        Keep last occurrence
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      {imported.entries.map((e) => (
+                        <div
+                          key={e.id}
+                          className="flex items-center gap-2 text-xs"
+                        >
+                          <span className="mr-auto">{e.key}</span>
+                          {entries.some((a) => a.key === e.key) ? (
+                            <label
+                              className="flex items-center gap-2"
+                              htmlFor={`replace-${e.id}`}
+                            >
+                              <Checkbox
+                                id={`replace-${e.id}`}
+                                checked={replace.includes(e.key)}
+                                onCheckedChange={(v) =>
+                                  setReplace((old) =>
+                                    v
+                                      ? [...old, e.key]
+                                      : old.filter((k) => k !== e.key),
+                                  )
+                                }
+                              />
+                              Replace existing
+                            </label>
+                          ) : (
+                            "New"
+                          )}
+                        </div>
+                      ))}
+                      <Button
+                        variant="ghost"
+                        onClick={() =>
+                          setReplace(
+                            imported.entries
+                              .filter((e) =>
+                                entries.some((a) => a.key === e.key),
+                              )
+                              .map((e) => e.key),
+                          )
+                        }
+                      >
+                        Replace all existing
+                      </Button>
+                      <Button onClick={importEntries}>Import variables</Button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          </details>
+          <p className="text-xs text-muted-foreground">
+            {ready
+              ? "Save the values to this VPS before deploying. Values are never stored in the workflow."
+              : "You can enter values now. Clone / prepare the repository above before saving them to the VPS."}
+          </p>
+        </>
+      )}
+      {review && (
+        <div className="space-y-2 rounded border p-3 text-sm">
+          <p>
+            Save {entries.length} variables to {review.path}?
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {review.backupPath
+              ? "Existing file will be backed up."
+              : "New file."}{" "}
+            Permissions: owner only.
+          </p>
+          <div className="flex gap-2">
+            <Button disabled={busy} onClick={save}>
+              Confirm save
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => {
+                void filesApi.reject(profile.id, review.token);
+                token.current = null;
+                pendingContent.current = "";
+                setReview(null);
+              }}
+            >
+              Back
+            </Button>
+          </div>
+        </div>
+      )}
+      {saved && (
+        <p role="status" className="text-sm text-primary">
+          Environment saved.
+        </p>
+      )}
+      <Footer
+        className={embedded ? "flex flex-wrap items-center gap-2" : undefined}
+      >
+        {!embedded && (
+          <Button variant="outline" disabled={busy} onClick={close}>
+            Done
+          </Button>
+        )}
+        {saved && allowRestart && (
+          <Button
+            variant="outline"
+            onClick={() => {
+              close();
+              onRestart();
+            }}
+          >
+            Restart app
+          </Button>
+        )}
+        <Button
+          disabled={
+            busy ||
+            !ready ||
+            !file ||
+            !dirty ||
+            !!paste.trim() ||
+            !!imported ||
+            !!review ||
+            duplicates.length > 0 ||
+            entries.some((e) => !e.key.trim())
+          }
+          onClick={prepare}
+        >
+          {busy ? "Working…" : "Review changes"}
+        </Button>
+      </Footer>
+    </>
+  );
+  if (embedded)
+    return (
+      <section aria-label="Environment values" className="grid gap-4">
+        {content}
+      </section>
+    );
   return (
     <Dialog
       open
-      onOpenChange={(v) => {
-        if (!v) close();
+      onOpenChange={(open) => {
+        if (!open) close();
       }}
     >
       <DialogContent
         showCloseButton={!busy}
         className="max-h-[90dvh] overflow-auto sm:max-w-[min(90vw,90rem)]"
       >
-        <DialogHeader>
-          <DialogTitle>Manage env · {name}</DialogTitle>
-        </DialogHeader>
-        <p className="break-all text-xs text-muted-foreground">
-          {profile.name} · {folder}
-        </p>
-        <div className="flex gap-2">
-          <Input
-            aria-label="Environment filename"
-            disabled={busy || dirty || !!review}
-            value={filename}
-            onChange={(e) => {
-              setFilename(e.target.value);
-              setFile(null);
-              setBase(null);
-              setEntries([]);
-              setSaved(false);
-            }}
-          />
-          <Button
-            variant="outline"
-            disabled={busy || dirty || !!review}
-            onClick={() => load()}
-          >
-            Open
-          </Button>
-        </div>
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
-        {file && (
-          <>
-            <div className="space-y-2">
-              {entries.map((e) => (
-                <div
-                  className="flex gap-2 sm:grid sm:grid-cols-[minmax(12rem,1fr)_minmax(0,2fr)_auto_auto]"
-                  key={e.id}
-                >
-                  <Input
-                    aria-label="Variable name"
-                    autoComplete="off"
-                    spellCheck={false}
-                    disabled={busy || !!review}
-                    value={e.key}
-                    onChange={(ev) =>
-                      setEntries((old) =>
-                        old.map((a) =>
-                          a.id === e.id ? { ...a, key: ev.target.value } : a,
-                        ),
-                      )
-                    }
-                  />
-                  <textarea
-                    aria-label={`Value for ${e.key || "new variable"}`}
-                    autoComplete="off"
-                    spellCheck={false}
-                    disabled={busy || !!review}
-                    className={`min-h-10 w-full min-w-0 rounded-md border bg-background px-3 py-2 text-sm ${revealed.includes(e.id) ? "" : "[-webkit-text-security:disc]"}`}
-                    value={e.value}
-                    onChange={(ev) =>
-                      setEntries((old) =>
-                        old.map((a) =>
-                          a.id === e.id ? { ...a, value: ev.target.value } : a,
-                        ),
-                      )
-                    }
-                  />
-                  <Button
-                    aria-label={`Show or hide ${e.key || "new variable"}`}
-                    variant="ghost"
-                    onClick={() =>
-                      setRevealed((old) =>
-                        old.includes(e.id)
-                          ? old.filter((id) => id !== e.id)
-                          : [...old, e.id],
-                      )
-                    }
-                  >
-                    {revealed.includes(e.id) ? "Hide" : "Show"}
-                  </Button>
-                  <Button
-                    aria-label={`Remove ${e.key || "new variable"}`}
-                    variant="ghost"
-                    disabled={busy || !!review}
-                    onClick={() =>
-                      setEntries((old) => old.filter((a) => a.id !== e.id))
-                    }
-                  >
-                    ×
-                  </Button>
-                </div>
-              ))}
-            </div>
-            {duplicates.length > 0 && (
-              <p role="alert" className="text-xs text-destructive">
-                Duplicate keys: {[...new Set(duplicates)].join(", ")}
-              </p>
-            )}
-            <div className="flex gap-2">
-              <Button
-                variant="outline"
-                disabled={busy || !!review || entries.length >= 1000}
-                onClick={() =>
-                  setEntries((old) => [
-                    ...old,
-                    {
-                      id: crypto.randomUUID(),
-                      key: "",
-                      value: "",
-                      raw: "",
-                      start: 0,
-                      end: 0,
-                    },
-                  ])
-                }
-              >
-                Add variable
-              </Button>
-              {dirty && (
-                <Button
-                  variant="ghost"
-                  disabled={busy || !!review}
-                  onClick={() => {
-                    setEntries(base?.entries ?? []);
-                    setPaste("");
-                    setImported(null);
-                  }}
-                >
-                  Discard changes
-                </Button>
-              )}
-            </div>
-            <details>
-              <summary className="cursor-pointer text-sm">Paste .env</summary>
-              <div className="space-y-2 pt-3">
-                <textarea
-                  aria-label="Paste environment variables"
-                  autoComplete="off"
-                  spellCheck={false}
-                  disabled={busy || !!review}
-                  className={`min-h-32 w-full rounded-md border bg-background p-3 font-mono text-xs ${showPaste ? "" : "[-webkit-text-security:disc]"}`}
-                  value={paste}
-                  onChange={(e) => {
-                    setPaste(e.target.value);
-                    setImported(null);
-                  }}
-                />
-                <div className="flex gap-2">
-                  <Button
-                    variant="ghost"
-                    onClick={() => setShowPaste((v) => !v)}
-                  >
-                    {showPaste ? "Hide paste" : "Show paste"}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    disabled={!paste.trim() || busy || !!review}
-                    onClick={previewPaste}
-                  >
-                    Preview import
-                  </Button>
-                </div>
-                {imported && (
-                  <div className="space-y-2">
-                    {imported.duplicates.length > 0 ? (
-                      <>
-                        <p className="text-xs text-destructive">
-                          Repeated keys: {imported.duplicates.join(", ")}
-                        </p>
-                        <Button
-                          variant="outline"
-                          onClick={() => {
-                            const unique = imported.entries.filter(
-                              (e, i, all) =>
-                                !all.slice(i + 1).some((a) => a.key === e.key),
-                            );
-                            setImported({
-                              ...imported,
-                              entries: unique,
-                              duplicates: [],
-                            });
-                          }}
-                        >
-                          Keep last occurrence
-                        </Button>
-                      </>
-                    ) : (
-                      <>
-                        {imported.entries.map((e) => (
-                          <div
-                            key={e.id}
-                            className="flex items-center gap-2 text-xs"
-                          >
-                            <span className="mr-auto">{e.key}</span>
-                            {entries.some((a) => a.key === e.key) ? (
-                              <label
-                                className="flex items-center gap-2"
-                                htmlFor={`replace-${e.id}`}
-                              >
-                                <Checkbox
-                                  id={`replace-${e.id}`}
-                                  checked={replace.includes(e.key)}
-                                  onCheckedChange={(v) =>
-                                    setReplace((old) =>
-                                      v
-                                        ? [...old, e.key]
-                                        : old.filter((k) => k !== e.key),
-                                    )
-                                  }
-                                />
-                                Replace existing
-                              </label>
-                            ) : (
-                              "New"
-                            )}
-                          </div>
-                        ))}
-                        <Button
-                          variant="ghost"
-                          onClick={() =>
-                            setReplace(
-                              imported.entries
-                                .filter((e) =>
-                                  entries.some((a) => a.key === e.key),
-                                )
-                                .map((e) => e.key),
-                            )
-                          }
-                        >
-                          Replace all existing
-                        </Button>
-                        <Button onClick={importEntries}>
-                          Import variables
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
-            </details>
-            <p className="text-xs text-muted-foreground">
-              Saves this file only. Apply with your app’s build or restart.
-            </p>
-          </>
-        )}
-        {review && (
-          <div className="space-y-2 rounded border p-3 text-sm">
-            <p>
-              Save {entries.length} variables to {review.path}?
-            </p>
-            <p className="text-xs text-muted-foreground">
-              {review.backupPath
-                ? "Existing file will be backed up."
-                : "New file."}{" "}
-              Permissions: owner only.
-            </p>
-            <div className="flex gap-2">
-              <Button disabled={busy} onClick={save}>
-                Confirm save
-              </Button>
-              <Button
-                variant="outline"
-                onClick={() => {
-                  void filesApi.reject(profile.id, review.token);
-                  token.current = null;
-                  pendingContent.current = "";
-                  setReview(null);
-                }}
-              >
-                Back
-              </Button>
-            </div>
-          </div>
-        )}
-        {saved && (
-          <p role="status" className="text-sm text-primary">
-            Environment saved.
-          </p>
-        )}
-        <DialogFooter>
-          <Button variant="outline" disabled={busy} onClick={close}>
-            Done
-          </Button>
-          {saved && allowRestart && (
-            <Button
-              variant="outline"
-              onClick={() => {
-                close();
-                onRestart();
-              }}
-            >
-              Restart app
-            </Button>
-          )}
-          <Button
-            disabled={
-              busy ||
-              !dirty ||
-              !!review ||
-              duplicates.length > 0 ||
-              entries.some((e) => !e.key.trim())
-            }
-            onClick={prepare}
-          >
-            {busy ? "Working…" : "Review changes"}
-          </Button>
-        </DialogFooter>
+        {content}
       </DialogContent>
     </Dialog>
   );

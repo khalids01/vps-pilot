@@ -40,8 +40,8 @@ test.beforeEach(async ({ page }) => {
           }
         }
         if (cmd === "ssh_project_env_read" || cmd === "ssh_file_read") return { path: args.path, content: args.path.endsWith(".example") ? "TOKEN=fixture-env-value\n" : w.__envValue ?? "", revision: w.__envValue ? "saved" : "missing", size: 0, permissions: 33152 };
-        if (cmd === "ssh_project_env_review") { w.__envDraft = args.content; return { token: "env-token", path: args.path, bytes: args.content.length, backupPath: null }; }
-        if (cmd === "ssh_file_commit") { w.__envValue = w.__envDraft; return { path: "/home/deployer/apps/web/apps/api/.env", revision: "saved", backupPath: null }; }
+        if (cmd === "ssh_project_env_review") { w.__envDraft = args.content; w.__envPath = args.path; return { token: "env-token", path: args.path, bytes: args.content.length, backupPath: null }; }
+        if (cmd === "ssh_file_commit") { w.__envValue = w.__envDraft; return { path: w.__envPath, revision: "saved", backupPath: null }; }
         if (cmd === "ssh_proxy_workspace_review") { const token = crypto.randomUUID(); reviews.set(token, args.request); return { id: token, privileged: !args.request.instanceId?.startsWith("podman-user:"), command: "fixed proxy worker", operation: args.request.operation, path: args.request.path ?? "" }; }
         if (cmd === "ssh_proxy_workspace_execute") {
           const request = reviews.get(args.reviewId); if (!request) throw "Expired"; reviews.delete(args.reviewId);
@@ -78,13 +78,12 @@ test("new app key, clone, example env and workflow save use the existing modal s
   await expect(dialog.getByLabel("Environment file inside repo")).toHaveValue("apps/api/.env");
   await expect(dialog.getByLabel("Deployment command 1", { exact: true })).toHaveValue("bun install --frozen-lockfile");
   await page.screenshot({ path: "/tmp/vps-pilot-deploy-setup.png" });
-  await dialog.getByRole("button", { name: "Set up environment" }).click();
-  const env = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "Manage env · web" }) });
+  const env = dialog.getByRole("region", { name: "Environment values" });
   await expect(env.getByLabel("Variable name")).toHaveValue("TOKEN");
   await env.getByRole("button", { name: "Review changes" }).click();
   await env.getByRole("button", { name: "Confirm save" }).click();
   await expect(env.getByRole("status")).toHaveText("Environment saved.");
-  await env.getByRole("button", { name: "Done", exact: true }).click();
+
   await dialog.getByLabel("Domain (optional)").fill("web.example.com");
   await dialog.getByRole("button", { name: "Continue", exact: true }).click();
   await dialog.getByRole("button", { name: "Save workflow" }).click();
@@ -206,4 +205,45 @@ test("failed PM2 startup shows its diagnostic and refreshes process state", asyn
   await expect(page.getByRole("tab", { name: /web.*Failed/ })).toBeVisible();
   await expect(page.getByText(/The app is listening on 3000/).first()).toBeVisible();
   await expect.poll(() => page.evaluate(() => (window as any).__pm2Reads)).toBeGreaterThan(before);
+});
+
+
+test("workflow setup accepts actual environment values before cloning and saves them remotely", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "PM2", exact: true }).click();
+  await page.getByRole("button", { name: "Deploy new app", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("GitHub repository", { exact: true }).fill("https://github.com/example/web");
+  await dialog.getByLabel("PM2 process name", { exact: true }).fill("web");
+  await dialog.getByLabel("Parent directory", { exact: true }).fill("/home/deployer/apps");
+  await dialog.getByRole("button", { name: "Test repository access", exact: true }).click();
+  await dialog.getByRole("button", { name: "2. Setup", exact: true }).click();
+  const env = dialog.getByRole("region", { name: "Environment values" });
+  await env.getByLabel("Paste environment variables", { exact: true }).fill('DATABASE_URL="postgres://fixture:secret@localhost/app"\nTOKEN=entered-value');
+  await env.getByRole("button", { name: "Preview import", exact: true }).click();
+  await env.getByRole("button", { name: "Import variables", exact: true }).click();
+  await expect(env.getByLabel("Value for TOKEN", { exact: true })).toHaveValue("entered-value");
+  await expect(dialog.getByLabel("Environment file inside repo", { exact: true })).toHaveValue(".env");
+  await dialog.getByRole("button", { name: "3. Review", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Save or discard environment changes");
+  await dialog.getByRole("button", { name: "1. Repository", exact: true }).click();
+  await dialog.getByRole("button", { name: "2. Setup", exact: true }).click();
+  await expect(env.getByLabel("Value for TOKEN", { exact: true })).toHaveValue("entered-value");
+  await dialog.getByRole("button", { name: "Clone / prepare repository", exact: true }).click();
+  await expect(env.getByLabel("Value for TOKEN", { exact: true })).toHaveValue("entered-value");
+  await expect(env.getByLabel("Value for DATABASE_URL", { exact: true })).toHaveValue("postgres://fixture:secret@localhost/app");
+  await env.getByRole("button", { name: "Add variable", exact: true }).click();
+  await env.getByLabel("Variable name", { exact: true }).last().fill("CUSTOM_KEY");
+  await env.getByLabel("Value for CUSTOM_KEY", { exact: true }).fill("actual-value");
+  await env.getByRole("button", { name: "Review changes", exact: true }).click();
+  expect(await page.evaluate(() => (window as any).__envValue)).toBeUndefined();
+  await env.getByRole("button", { name: "Confirm save", exact: true }).click();
+  await expect(env.getByRole("status")).toHaveText("Environment saved.");
+  const written = await page.evaluate(() => (window as any).__envValue);
+  expect(written).toContain("entered-value");
+  expect(written).toContain("CUSTOM_KEY=actual-value");
+  await dialog.getByRole("button", { name: "3. Review", exact: true }).click();
+  await dialog.getByRole("button", { name: "Save workflow", exact: true }).click();
+  expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain("entered-value");
+  expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain("postgres://fixture");
 });
