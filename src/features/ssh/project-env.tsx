@@ -95,10 +95,7 @@ export function ProjectEnv({
       setFile(result);
       setBase(parsed);
       if (result.revision === "missing" && templatePath) {
-        const example = await invoke<RemoteText>("ssh_project_env_read", {
-          ...source,
-          path: templatePath,
-        });
+        const example = await filesApi.read(profile.id, templatePath);
         if (!alive.current) return;
         setEntries(parseEnv(example.content).entries);
       } else setEntries(parsed.entries);

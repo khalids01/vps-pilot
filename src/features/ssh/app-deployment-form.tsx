@@ -49,13 +49,32 @@ export function AppDeploymentForm({
   onSave: (app: NewApp) => Promise<void>;
 }) {
   const [app, setApp] = useState(initial);
+  const [cloneParent, setCloneParent] = useState(
+    initial.folder.slice(0, initial.folder.lastIndexOf("/")),
+  );
+  const [cloneName, setCloneName] = useState(() => {
+    const name = initial.folder.split("/").pop() ?? "";
+    return name === githubRepository(initial.repository)?.split("/")[1]
+      ? ""
+      : name;
+  });
+  function destination(
+    parent: string,
+    name: string,
+    repository = app.repository,
+  ) {
+    const folder = name || githubRepository(repository)?.split("/")[1];
+    return parent && folder ? `${parent.replace(/\/$/, "")}/${folder}` : "";
+  }
   const [commandIds, setCommandIds] = useState(() =>
     initial.commands.map(() => crypto.randomUUID()),
   );
   const [stage, setStage] = useState(0);
   const [publicKey, setPublicKey] = useState("");
   const [verified, setVerified] = useState(false);
-  const [packageManager, setPackageManager] = useState("npm");
+  const [packageManager, setPackageManager] = useState(
+    initial.commands[0]?.match(/^(npm|pnpm|yarn|bun)\b/)?.[1] ?? "npm",
+  );
   const [prepared, setPrepared] = useState(false);
   const [examples, setExamples] = useState<string[]>([]);
   const [example, setExample] = useState("");
@@ -92,8 +111,12 @@ export function AppDeploymentForm({
     }
   }
   async function operation(kind: "key" | "test" | "prepare") {
-    const issue = appIssue(app);
-    // Key setup needs a valid typed draft; choose name and destination first.
+    const issue =
+      kind === "prepare"
+        ? appIssue(app)
+        : githubRepository(app.repository)
+          ? null
+          : "Enter a GitHub repository URL without credentials.";
     if (issue) {
       setError(issue);
       return;
@@ -109,13 +132,22 @@ export function AppDeploymentForm({
       if (kind === "prepare") {
         setPrepared(true);
         if (result.packageManager) setPackageManager(result.packageManager);
-        if (result.suggestedCommands) {
+        if (
+          result.suggestedCommands &&
+          !initial.name &&
+          JSON.stringify(app.commands) === JSON.stringify(initial.commands)
+        ) {
           change("commands", result.suggestedCommands);
           setCommandIds(
             result.suggestedCommands.map(() => crypto.randomUUID()),
           );
         }
-        if (result.suggestedLaunch) change("launch", result.suggestedLaunch);
+        if (
+          result.suggestedLaunch &&
+          !initial.name &&
+          app.launch === initial.launch
+        )
+          change("launch", result.suggestedLaunch);
         setExamples(result.examples ?? []);
         const first = result.examples?.[0] ?? "";
         setExample(first);
@@ -217,6 +249,10 @@ export function AppDeploymentForm({
                   onChange={(e) => {
                     const value = e.target.value;
                     change("repository", value);
+                    change(
+                      "folder",
+                      destination(cloneParent, cloneName, value),
+                    );
                     if (!app.name) {
                       const name = githubRepository(value)?.split("/")[1];
                       if (name) change("name", name);
@@ -229,14 +265,17 @@ export function AppDeploymentForm({
                 {field("Branch (optional)", "branch", "Repository default")}
               </div>
               <div className="grid gap-2 text-sm">
-                <label htmlFor={`${id}-folder`}>Clone into</label>
+                <label htmlFor={`${id}-folder`}>Parent directory</label>
                 <div className="flex gap-2">
                   <Input
                     id={`${id}-folder`}
-                    placeholder="/home/deploy/apps/my-app"
-                    value={app.folder}
+                    placeholder="/home/deploy/apps"
+                    value={cloneParent}
                     disabled={busy}
-                    onChange={(e) => change("folder", e.target.value)}
+                    onChange={(e) => {
+                      setCloneParent(e.target.value);
+                      change("folder", destination(e.target.value, cloneName));
+                    }}
                   />
                   <Button
                     variant="outline"
@@ -246,9 +285,30 @@ export function AppDeploymentForm({
                     Browse
                   </Button>
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  Full destination path. The final folder name can differ from
-                  the repo; its parent must exist.
+                <label htmlFor={`${id}-clone-name`} className="mt-2">
+                  Folder name (optional)
+                </label>
+                <Input
+                  id={`${id}-clone-name`}
+                  placeholder={repository?.split("/")[1] ?? "Repository name"}
+                  value={cloneName}
+                  disabled={busy}
+                  onChange={(e) => {
+                    const name = e.target.value;
+                    if (name.includes("/") || name === "." || name === "..") {
+                      setError(
+                        "Use a single folder name. Choose its parent directory above.",
+                      );
+                      return;
+                    }
+                    setCloneName(name);
+                    change("folder", destination(cloneParent, name));
+                  }}
+                />
+                <p className="break-all text-xs text-muted-foreground">
+                  {app.folder
+                    ? `Destination: ${app.folder}`
+                    : "Uses the repository name unless you enter a folder name."}
                 </p>
               </div>
               {directory && (
@@ -269,9 +329,10 @@ export function AppDeploymentForm({
                       size="sm"
                       variant="outline"
                       onClick={() => {
+                        setCloneParent(directory.path);
                         change(
                           "folder",
-                          `${directory.path.replace(/\/$/, "")}/${app.name || repository?.split("/")[1] || "app"}`,
+                          destination(directory.path, cloneName),
                         );
                         setDirectory(null);
                       }}

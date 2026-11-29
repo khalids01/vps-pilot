@@ -1,4 +1,6 @@
 pub mod actions;
+pub mod app_deploy;
+pub mod server_info;
 mod auth;
 mod catalog;
 mod command;
@@ -10,8 +12,6 @@ pub mod docker;
 pub mod files;
 pub mod monitor;
 pub mod pm2;
-pub mod app_deploy;
-pub mod server_info;
 pub mod proxy;
 pub mod proxy_workspace;
 mod services;

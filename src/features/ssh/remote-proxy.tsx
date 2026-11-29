@@ -23,6 +23,7 @@ import type {
 import { statusBadge } from "./structured-report";
 
 interface Plan {
+  privileged?: boolean;
   id: string;
   command: string;
   operation: string;
@@ -195,6 +196,10 @@ export function RemoteProxy({
           ),
         );
       }
+      if (result.upstream)
+        setWorkspace((old) =>
+          old ? { ...old, upstream: result.upstream } : old,
+        );
       if (result.logs !== undefined) setLogs(result.logs);
       if (result.backupId && result.instance)
         setBackup({
@@ -330,7 +335,13 @@ export function RemoteProxy({
                     ? "Traefik"
                     : "Caddy"}{" "}
                 <span className="text-xs font-normal text-muted-foreground">
-                  {instance.kind === "docker" ? "Docker" : "systemd"}
+                  {instance.kind === "docker"
+                    ? "Docker"
+                    : instance.kind === "podman"
+                      ? instance.rootless
+                        ? "Podman · account"
+                        : "Podman · root"
+                      : "systemd"}
                 </span>
               </h2>
               {statusBadge(instance.status)}
@@ -342,7 +353,7 @@ export function RemoteProxy({
                 className="break-all font-mono text-xs text-muted-foreground"
               >
                 {root.host}
-                {instance.kind === "docker" ? ` → ${root.container}` : ""}
+                {instance.kind !== "system" ? ` → ${root.container}` : ""}
               </p>
             ))}
             {instance.composeProject && (
@@ -352,7 +363,7 @@ export function RemoteProxy({
             )}
             {instance.labelRoutes && (
               <p className="text-xs text-muted-foreground">
-                Docker-label routes belong to their application’s Compose
+                Container-label routes belong to their application’s Compose
                 configuration; this editor manages mounted file configuration.
               </p>
             )}
@@ -410,6 +421,8 @@ export function RemoteProxy({
       </div>
       {workspace?.files && workspace.instance && workspace.treeRevision && (
         <ProxyConfigEditor
+          profileId={profile.id}
+          upstream={workspace.upstream}
           key={workspace.instance.id}
           instance={workspace.instance}
           files={workspace.files}
@@ -508,20 +521,24 @@ export function RemoteProxy({
           )}
           <details>
             <summary className="cursor-pointer text-xs">
-              Administrator command
+              {plan?.privileged === false
+                ? "Account command"
+                : "Administrator command"}
             </summary>
             <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all text-xs">
               {plan?.command}
             </pre>
           </details>
-          <Input
-            aria-label="Proxy sudo password"
-            type="password"
-            autoComplete="off"
-            value={password}
-            placeholder="Sudo password, if required"
-            onChange={(event) => setPassword(event.target.value)}
-          />
+          {plan?.privileged !== false && (
+            <Input
+              aria-label="Proxy sudo password"
+              type="password"
+              autoComplete="off"
+              value={password}
+              placeholder="Sudo password, if required"
+              onChange={(event) => setPassword(event.target.value)}
+            />
+          )}
           <DialogFooter>
             <Button variant="outline" onClick={clearReview}>
               Cancel

@@ -4,7 +4,7 @@ use russh::ChannelMsg;
 use serde::{Deserialize, Serialize};
 
 const KEY: &str = "new-app-deployments-v1";
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct App {
     id: String,
@@ -28,7 +28,7 @@ fn relative(value: &str) -> bool {
         && value.split('/').all(|part| part != "..")
 }
 impl App {
-    fn validate(&self) -> Result<(), String> {
+    fn validate_repository(&self) -> Result<(), String> {
         let repository = self
             .repository
             .strip_prefix("https://github.com/")
@@ -37,6 +37,27 @@ impl App {
             .ok_or("Enter a GitHub.com repository URL without credentials.")?;
         let repository = repository.trim_end_matches('/').trim_end_matches(".git");
         let parts: Vec<_> = repository.split('/').collect();
+        let part = |v: &&str| {
+            !v.is_empty()
+                && *v != "."
+                && *v != ".."
+                && v.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        };
+        if Uuid::parse_str(&self.id).is_err()
+            || Uuid::parse_str(&self.profile_id).is_err()
+            || parts.len() != 2
+            || !parts.iter().all(part)
+            || self.repository.len() > 512
+        {
+            return Err(
+                "Enter a GitHub.com repository URL without credentials or query parameters.".into(),
+            );
+        }
+        Ok(())
+    }
+    fn validate(&self) -> Result<(), String> {
+        self.validate_repository()?;
         let name = |v: &str| {
             !v.is_empty()
                 && v != "."
@@ -49,9 +70,6 @@ impl App {
             || self.name.len() > 64
             || !name(&self.name)
             || self.name.starts_with('-')
-            || parts.len() != 2
-            || !parts.iter().all(|p| name(p))
-            || self.repository.len() > 512
             || self.branch.len() > 128
             || self.branch.starts_with('-')
             || self.branch.chars().any(char::is_control)
@@ -184,7 +202,10 @@ pub async fn ssh_app_review(
     state: tauri::State<'_, AppDeployState>,
     request: Request,
 ) -> Result<String, String> {
-    request.app.validate()?;
+    match request.operation {
+        Operation::Key | Operation::Test => request.app.validate_repository()?,
+        _ => request.app.validate()?,
+    }
     identity(&service, &request).await?;
     let mut reviews = state
         .reviews
@@ -327,7 +348,7 @@ pub async fn ssh_app_apply(
 #[tauri::command]
 pub fn ssh_app_github_settings(app_handle: tauri::AppHandle, app: App) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
-    app.validate()?;
+    app.validate_repository()?;
     let repository = app
         .repository
         .strip_prefix("https://github.com/")
@@ -349,6 +370,16 @@ mod tests {
     use super::*;
     fn app() -> App {
         serde_json::from_value(serde_json::json!({"id":Uuid::new_v4(),"profileId":Uuid::new_v4(),"name":"web","repository":"https://github.com/owner/web.git","branch":"","folder":"/srv/web","workdir":"","deployKey":true,"envFile":".env","commands":["npm ci"],"launch":"npm run start","port":3100,"domain":"web.example.com"})).unwrap()
+    }
+    #[test]
+    fn repository_access_setup_precedes_destination_and_runtime_settings() {
+        let mut draft = app();
+        draft.name.clear();
+        draft.folder.clear();
+        draft.launch.clear();
+        draft.port = 0;
+        assert!(draft.validate_repository().is_ok());
+        assert!(draft.validate().is_err());
     }
     #[test]
     fn validates_urls_paths_and_commands() {

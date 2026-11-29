@@ -4863,7 +4863,7 @@ test("PM2 saves a shared workflow, binds two servers and continues other project
  await expect(manager.getByRole("cell",{name:"online",exact:true})).toBeVisible();
  await manager.getByRole("button",{name:"Actions for web",exact:true}).click();await page.getByRole("menuitem",{name:"Logs",exact:true}).click();await expect(manager).toContainText("fixture log entry");
  const deployments=manager.getByRole("region",{name:"Deployments",exact:true});
- await manager.getByRole("button",{name:"New app",exact:true}).click();
+ await deployments.getByRole("button",{name:"New workflow",exact:true}).click();
  await deployments.getByRole("textbox",{name:"App name",exact:true}).fill("Website");
  for(const server of ["Fixture Alpha","Fixture Beta"]){await deployments.getByRole("button",{name:server,exact:true}).click();await deployments.getByRole("button",{name:"web · 0",exact:true}).click();}
  await deployments.getByRole("button",{name:"Save workflow",exact:true}).click();
@@ -4889,7 +4889,7 @@ test("PM2 restart requires approval and workflow save failures retain the draft"
  expect(await page.evaluate(()=>(window as any).__pm2Applied?.length??0)).toBe(0);
  await review.getByRole("button",{name:"Restart",exact:true}).click();
  await expect.poll(()=>page.evaluate(()=>(window as any).__pm2Applied?.length??0)).toBe(1);
- const deployments=manager.getByRole("region",{name:"Deployments",exact:true});await manager.getByRole("button",{name:"New app",exact:true}).click();
+ const deployments=manager.getByRole("region",{name:"Deployments",exact:true});await deployments.getByRole("button",{name:"New workflow",exact:true}).click();
  await deployments.getByRole("textbox",{name:"App name",exact:true}).fill("Unsaved website");
  await deployments.getByRole("button",{name:"Fixture Alpha",exact:true}).click();await deployments.getByRole("button",{name:"web · 0",exact:true}).click();
  await page.evaluate(()=>{(window as any).__pm2SaveFailure=true;});await deployments.getByRole("button",{name:"Save workflow",exact:true}).click();

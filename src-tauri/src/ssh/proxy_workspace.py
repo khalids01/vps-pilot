@@ -181,6 +181,13 @@ def docker_instances():
         if binary.endswith('entrypoint.sh') and len(args) > 1:
             binary = pathlib.PurePosixPath(args[1]).name
         manager = binary if binary in ROOTS else image if image in ROOTS else None
+        manager_image = str(config.get('Image', '')).lower()
+        managed = next((name for name in ('nginx-proxy-manager', 'npmplus', 'caddy-docker-proxy') if name in manager_image), None)
+        labels = config.get('Labels') or {}
+        if not managed and any(key.startswith(('coolify.', 'dokploy.', 'com.dokploy.')) for key in labels):
+            managed = 'deployment manager'
+        if not manager and managed:
+            manager = 'caddy' if 'caddy' in manager_image else 'nginx'
         if not manager:
             continue
         container = c['Id']
@@ -219,6 +226,8 @@ def docker_instances():
         item['startupExternal'] = manager == 'traefik' and not any(a.lower().startswith('--configfile') for a in args) and (len(args) > 1 or any(v.startswith('TRAEFIK_') for v in config.get('Env') or []))
         if item['startupExternal']:
             item['message'] = 'Traefik startup settings belong to container arguments/environment. Mounted dynamic files remain editable; update startup settings in the owning deployment.'
+        if managed:
+            item.update(editable=False, actions=False, message='Configuration is generated or owned by ' + managed + '. Update its owning deployment; direct file changes are disabled.')
         item['_identity'] = {'engine': engine.get('id'), 'id': container, 'image': c.get('Image'), 'started': state.get('StartedAt'), 'mounts': mounts,
                              'args': args, 'labels': labels, 'envHash': digest(config.get('Env') or [])}
         results.append(item)
@@ -628,6 +637,8 @@ def main(request):
     if operation == 'inventory':
         return inventory()
     instance = select_instance(request)
+    if operation == 'upstream':
+        return probe_upstream(instance, request)
     if operation == 'open':
         items = files(instance)
         return {'files': items, 'treeRevision': tree_revision(items), 'instance': instance}

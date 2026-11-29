@@ -269,7 +269,10 @@ async fn scan(
             return Err("Folder exceeds the 20-second or 10,000-entry review limit. Choose a smaller selection.".into());
         }
         if deployment_private(&path) {
-            return Err("Deployment credentials and proxy backups cannot be transferred or traversed.".into());
+            return Err(
+                "Deployment credentials and proxy backups cannot be transferred or traversed."
+                    .into(),
+            );
         }
         if virtual_path(&path) {
             return Err("Virtual system filesystems cannot be traversed.".into());

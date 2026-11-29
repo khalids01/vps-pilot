@@ -38,9 +38,18 @@ test.beforeEach(async ({ page }) => {
             return { message: "Process verified." };
           }
         }
-        if (cmd === "ssh_project_env_read") return { path: args.path, content: args.path.endsWith(".example") ? "TOKEN=fixture-env-value\n" : w.__envValue ?? "", revision: w.__envValue ? "saved" : "missing", size: 0, permissions: 33152 };
+        if (cmd === "ssh_project_env_read" || cmd === "ssh_file_read") return { path: args.path, content: args.path.endsWith(".example") ? "TOKEN=fixture-env-value\n" : w.__envValue ?? "", revision: w.__envValue ? "saved" : "missing", size: 0, permissions: 33152 };
         if (cmd === "ssh_project_env_review") { w.__envDraft = args.content; return { token: "env-token", path: args.path, bytes: args.content.length, backupPath: null }; }
         if (cmd === "ssh_file_commit") { w.__envValue = w.__envDraft; return { path: "/home/deployer/apps/web/apps/api/.env", revision: "saved", backupPath: null }; }
+        if (cmd === "ssh_proxy_workspace_review") { const token = crypto.randomUUID(); reviews.set(token, args.request); return { id: token, privileged: !args.request.instanceId?.startsWith("podman-user:"), command: "fixed proxy worker", operation: args.request.operation, path: args.request.path ?? "" }; }
+        if (cmd === "ssh_proxy_workspace_execute") {
+          const request = reviews.get(args.reviewId); if (!request) throw "Expired"; reviews.delete(args.reviewId);
+          const instance = { id: "podman-user:" + "a".repeat(64), identity: "a".repeat(64), kind: "podman", rootless: true, manager: "caddy", name: "fixture-podman-proxy", config: "/etc/caddy/Caddyfile", roots: [{ host: "/home/deployer/proxy", container: "/etc/caddy", directory: true }], editable: true, actions: true, status: "running" };
+          if (request.operation === "upstream") return { upstream: { host: request.host, port: request.port, status: 200 }, message: "Upstream reachable from proxy network." };
+          if (["inventory", "inspect"].includes(request.operation)) return { instances: [instance], warnings: [] };
+          if (request.operation === "save") { w.__proxyValue = request.content; w.__proxySaves = (w.__proxySaves ?? 0) + 1; }
+          return { instance, files: [{ path: "/home/deployer/proxy/Caddyfile", content: w.__proxyValue ?? "old.example.com { respond old }\n", revision: "a".repeat(64), editable: true }], treeRevision: "b".repeat(64), ...(request.operation === "save" ? { backupId: "123", message: "Proxy reloaded. Backup saved." } : {}) };
+        }
         if (cmd === "ssh_dns_settings_load") return localStorage.getItem("fixture-dns") ?? '{"version":1,"servers":{}}';
         if (cmd === "ssh_dns_settings_save") { localStorage.setItem("fixture-dns", args.value); return null; }
         if (cmd === "ssh_server_info") return { hostname: "fixture-host", operatingSystem: "Debian 12", architecture: "x86_64", observedAt: 1795914000, addresses: [{ address: "192.0.2.10", family: "IPv4", interface: "eth0", public: true }], warnings: [], ...(args.domain ? { resolved: ["192.0.2.10"] } : {}) };
@@ -57,11 +66,11 @@ test("new app key, clone, example env and workflow save use the existing modal s
   await page.getByRole("button", { name: "Deploy new app", exact: true }).click();
   const dialog = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "Deploy new app" }) });
   await dialog.getByLabel("GitHub repository", { exact: true }).fill("https://github.com/example/web");
-  await dialog.getByLabel("Clone into", { exact: true }).fill("/home/deployer/apps/web");
   await dialog.getByRole("button", { name: "Create / show public key" }).click();
   await expect(dialog.getByRole("textbox", { name: "Deploy public key" })).toHaveValue(/ssh-ed25519/);
   await dialog.getByRole("button", { name: "Test repository access" }).click();
   await expect(dialog.getByRole("status")).toContainText("Repository access verified");
+  await dialog.getByLabel("Parent directory", { exact: true }).fill("/home/deployer/apps");
   await dialog.getByRole("button", { name: "Continue", exact: true }).click();
   await dialog.getByRole("button", { name: "Clone / prepare repository" }).click();
   await expect(dialog.getByLabel("Environment file inside repo")).toHaveValue("apps/api/.env");
@@ -113,7 +122,7 @@ test("narrow form preserves controls and failed saves retain the draft", async (
   await page.getByRole("button", { name: "Deploy new app", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("GitHub repository", { exact: true }).fill("https://github.com/example/web");
-  await dialog.getByLabel("Clone into", { exact: true }).fill("/home/deployer/apps/web");
+  await dialog.getByLabel("Parent directory", { exact: true }).fill("/home/deployer/apps");
   await dialog.getByRole("button", { name: "3. Review" }).click();
   await page.evaluate(() => { (window as any).__saveFailure = true; });
   await dialog.getByRole("button", { name: "Save workflow" }).click();
@@ -121,4 +130,39 @@ test("narrow form preserves controls and failed saves retain the draft", async (
   await page.evaluate(() => { (window as any).__saveFailure = false; });
   await dialog.getByRole("button", { name: "Save workflow" }).click();
   await expect(page.getByRole("region", { name: "New app workflows" })).toContainText("web");
+});
+
+
+test("Podman app-domain drafts preserve existing routes and reject container localhost", async ({ page }) => {
+  await page.addInitScript((id) => {
+    localStorage.setItem("fixture-apps", JSON.stringify({ version: 1, apps: [{ id: crypto.randomUUID(), profileId: id, name: "web", repository: "https://github.com/example/web", branch: "", folder: "/home/deployer/web", workdir: "", deployKey: true, envFile: "", commands: ["npm ci"], launch: "npm run start", port: 3000, domain: "web.example.com" }] }));
+  }, profileId);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Proxy", exact: true }).click();
+  const proxy = page.getByRole("region", { name: "Proxy managers", exact: true });
+  await expect(proxy.getByRole("article")).toContainText("Podman · account");
+  await proxy.getByRole("button", { name: "Configs", exact: true }).click();
+  let approval = page.getByRole("dialog");
+  await expect(approval.getByLabel("Proxy sudo password")).toHaveCount(0);
+  await approval.getByRole("button", { name: "Approve", exact: true }).click();
+  const editor = proxy.getByRole("region", { name: "Proxy configurations", exact: true });
+  await editor.getByRole("button", { name: "Add app domain", exact: true }).click();
+  await editor.getByLabel("Upstream host", { exact: false }).fill("localhost");
+  await editor.getByRole("checkbox").check();
+  await editor.getByRole("button", { name: "Test upstream", exact: true }).click();
+  await expect(editor.getByRole("alert")).toContainText("Container localhost");
+  await editor.getByLabel("Upstream host", { exact: false }).fill("host.containers.internal");
+  await editor.getByRole("button", { name: "Test upstream", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(editor.getByText("HTTP 200 · reachable", { exact: true })).toBeVisible();
+  await editor.getByRole("button", { name: "Create route draft", exact: true }).click();
+  await expect(editor.getByLabel("Proxy configuration editor", { exact: true })).toContainText("old.example.com");
+  await expect(editor.getByLabel("Proxy configuration editor", { exact: true })).toContainText("web.example.com");
+  await editor.getByRole("button", { name: "Review & apply", exact: true }).click();
+  approval = page.getByRole("dialog", { name: "Review configuration changes", exact: true });
+  await expect(approval.getByLabel("Proxy sudo password")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__proxySaves ?? 0)).toBe(0);
+  await approval.getByRole("button", { name: "Save & apply", exact: true }).click();
+  await expect(proxy.getByRole("status")).toContainText("Backup saved");
+  await page.screenshot({ path: "/tmp/vps-pilot-domain-route.png" });
 });

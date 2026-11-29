@@ -237,7 +237,7 @@ function RemoteWorkspaceContent({
         </div>
         <LiveMetricsBar />
         <SshConnections profile={profile} status={status} active={active} />
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <details className="group relative">
             <summary className="cursor-pointer list-none rounded-md px-2 py-1 text-xs text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
               Connection details

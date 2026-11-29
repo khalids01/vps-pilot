@@ -9,6 +9,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ProxyDomainRoute } from "./proxy-domain-route";
 import { ProxyTextEditor as TextEditor } from "./proxy-text-editor";
 import type {
   ProxyFile,
@@ -17,6 +18,8 @@ import type {
 } from "./proxy-workspace-types";
 
 export function ProxyConfigEditor({
+  profileId,
+  upstream,
   instance,
   files,
   treeRevision,
@@ -24,6 +27,8 @@ export function ProxyConfigEditor({
   onIntent,
   onClose,
 }: {
+  profileId?: string;
+  upstream?: { host: string; port: number; status: number };
   instance: ProxyInstance;
   files: ProxyFile[];
   treeRevision: string;
@@ -118,6 +123,35 @@ export function ProxyConfigEditor({
           </Button>
         </div>
       </div>
+      {profileId && (
+        <ProxyDomainRoute
+          profileId={profileId}
+          upstream={upstream}
+          onTest={(host, port) =>
+            onIntent({ operation: "upstream", host, port })
+          }
+          instance={instance}
+          files={all.map((file) => ({
+            ...file,
+            content: drafts[file.path] ?? file.content,
+          }))}
+          busy={busy}
+          onDraft={({ path, content }) => {
+            const existing = all.find((file) => file.path === path);
+            if (!existing)
+              setAdded((old) => [
+                ...old,
+                { path, content: "", revision: "missing", editable: true },
+              ]);
+            setDraftRevisions((old) => ({
+              ...old,
+              [path]: existing?.revision ?? "missing",
+            }));
+            setDrafts((old) => ({ ...old, [path]: content }));
+            setSelected(path);
+          }}
+        />
+      )}
       {adding && (
         <div className="space-y-2 border-b p-3">
           <div className="flex flex-wrap gap-2">

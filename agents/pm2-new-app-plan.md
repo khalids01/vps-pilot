@@ -23,3 +23,62 @@ port checks are observations and cannot prevent races with external operators.
 Persist workflow metadata and domain intent, not successful-deployment claims.
 Existing uncommitted project changes predate this increment and must be preserved
 and excluded from its commits.
+
+## Implemented
+
+- New app is now Deploy new app, with a three-step themed modal. Repository-only
+  key generation/access testing comes before destination/runtime requirements.
+- Dedicated Ed25519 keys and GitHub HTTPS-authenticated host-key metadata stay in
+  owner-only remote app metadata. Repository-local Git configuration selects the
+  key for later pulls; global Git/SSH settings are unchanged.
+- Clone preparation discovers bounded example-file paths and lockfiles. The
+  existing masked environment editor creates a reviewed owner-only env file from
+  a selected example, including nested/custom project locations. Secrets remain
+  on the VPS; saved definitions contain only paths and non-secret commands.
+- New per-server workflows use versioned typed SQLite storage with stale-write
+  protection. Selection/all-app batches use existing sequential execution tabs.
+  Host listeners, accessible Docker/Podman reservations, PM2 names, destination
+  ownership and launch identity are rechecked; socket ownership follows the PM2
+  process tree. Only the app's own process gets a port exemption on redeploy.
+- Server Info provides hostname/system/interface addresses, editable provider/NAT
+  DNS targets, A/AAAA records, individual copy buttons and a zone-format Copy all.
+  Resolver observations are separate from HTTP/proxy/TLS status.
+- Proxy file editing supports local rootful/account Podman as well as host services
+  and Docker. Rootless actions stay with the authenticated account; rootful work
+  retains explicit sudo approvals. Per-account private backups and operation locks
+  complement the existing root proxy lock. Known generated-manager deployments,
+  label routes, API/resume sources and unsafe mounts are not overwritten.
+- Saved app domains can create route drafts in the selected proxy editor. The user
+  confirms the file is included/watched, tests HTTP reachability from that exact
+  proxy network, reviews the diff and applies through existing validators/backups.
+  Container loopback is rejected for a host PM2 app. Nginx/Traefik templates retain
+  the existing TLS/entrypoint setup; the UI states their limits explicitly.
+
+## Verification and limits
+
+Offline real Git/SSH-key tests cover key reuse/modes, symlinks, clone publication,
+no-overwrite/ownership and bounded example discovery. A disposable rootless Podman
+Debian 12/Node 24/PM2 6.0.14 container covers initial deployment, npm child-process
+socket ownership, redeploy, name/port conflicts, failure stop, missing/owner-only
+env files and suppressed secret output. PM2 requires ps/procps to manage runtime
+child processes; preflight checks it before deployment.
+
+Real disposable rootless Podman Caddy 2, Nginx stable Alpine and Traefik 3 proxies
+cover detection, identities, editable directory binds, invalid candidate rejection
+(Caddy/Nginx), atomic save, backup, reload/restart and stale/explicit restore. The
+extension retains the existing host/Docker isolation, CAS and approval behavior.
+Rootful Podman follows the shared container adapter and sudo transport; this
+increment's real Podman integration runs are rootless, not rootful VM certification.
+
+New browser tests cover repository-first key setup, clone/example env, no secret
+workflow persistence, saved workflows, sequential failure continuation, failed-save
+retry, DNS copying/checking and Podman domain-draft/network review. Existing PM2,
+proxy and environment tests remain relevant regression coverage. Desktop/narrow
+screenshots were visually inspected. No important/client VPS was contacted.
+
+Package output is intentionally suppressed because arbitrary install/build scripts
+can print environment secrets; progress, commands, timing and exit codes remain
+visible. Failure does not undo successful migrations or kill unrelated processes.
+Port checks cannot exclude external-administrator races or inspect another user's
+rootless container engine. Saved workflows/domain records are intent, not proof of
+a running deployment, DNS propagation, HTTP health or certificate validity.

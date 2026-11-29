@@ -28,11 +28,16 @@ pub struct Request {
     backup_id: String,
     #[serde(default)]
     acknowledge_traefik: bool,
+    #[serde(default)]
+    host: String,
+    #[serde(default)]
+    port: u16,
 }
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Operation {
     Inventory,
+    Upstream,
     Inspect,
     Open,
     Logs,
@@ -52,6 +57,7 @@ impl Request {
             || self.revision.len() > 64
             || self.tree_revision.len() > 64
             || self.path.len() > 1024
+            || self.host.len() > 253
             || self.content.len() > 262144
             || self.content.contains('\0')
             || self.backup_id.len() > 25
@@ -64,12 +70,25 @@ impl Request {
                 || self
                     .instance_id
                     .strip_prefix("docker:")
+                    .or_else(|| self.instance_id.strip_prefix("podman:"))
+                    .or_else(|| self.instance_id.strip_prefix("podman-user:"))
                     .is_some_and(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()));
             if !valid_id
                 || self.identity.len() != 64
                 || !self.identity.bytes().all(|b| b.is_ascii_hexdigit())
             {
                 return Err("Detect and select an exact proxy instance first.".into());
+            }
+        }
+        if self.operation == Operation::Upstream {
+            let ip = self.host.trim_start_matches('[').trim_end_matches(']');
+            if self.port == 0
+                || self.host.len() > 253
+                || !(ip.parse::<std::net::IpAddr>().is_ok()
+                    || super::app_deploy::valid_domain(&self.host)
+                    || self.host == "localhost")
+            {
+                return Err("Choose a valid upstream host and port.".into());
             }
         }
         if self.operation == Operation::Save
@@ -115,7 +134,10 @@ async fn identity(service: &SshService, r: &Request) -> Result<(), String> {
 fn script() -> String {
     format!(
         "WORKER = {}\nROOT_PROTOCOL = {}\n{}",
-        serde_json::to_string(include_str!("proxy_workspace.py")).unwrap(),
+        serde_json::to_string(
+            &(include_str!("proxy_workspace.py").to_string() + include_str!("proxy_podman.py"))
+        )
+        .unwrap(),
         serde_json::to_string(include_str!("proxy_privileged.py")).unwrap(),
         include_str!("proxy_transport.py")
     )
@@ -211,8 +233,8 @@ pub async fn ssh_proxy_workspace_review(
     }
     let id = Uuid::new_v4().to_string();
     let operation = serde_json::to_value(request.operation).unwrap();
-    let plan = serde_json::json!({"id":id,"operation":operation,"instanceId":request.instance_id,"path":request.path,"privileged":request.operation != Operation::Inspect,
-        "command":if request.operation == Operation::Inspect { "Read systemd and Docker proxy inventory".into() } else { format!("sudo -S -p '[VPS Pilot proxy sudo] ' -- /usr/bin/python3 -I -S -u -c {}",super::docker::quoted(&(include_str!("proxy_workspace.py").to_string()+"\n"+include_str!("proxy_privileged.py")))) },"expiresInSeconds":120});
+    let plan = serde_json::json!({"id":id,"operation":operation,"instanceId":request.instance_id,"path":request.path,"privileged":request.operation != Operation::Inspect && !request.instance_id.starts_with("podman-user:"),
+        "command":if request.operation == Operation::Inspect { "Read systemd, Docker and account Podman proxy inventory".into() } else if request.instance_id.starts_with("podman-user:") { "Run the fixed proxy worker as the connected account against its local rootless Podman engine (private stdin)".into() } else { format!("sudo -S -p '[VPS Pilot proxy sudo] ' -- /usr/bin/python3 -I -S -u -c {}",super::docker::quoted(&(include_str!("proxy_workspace.py").to_string()+include_str!("proxy_podman.py")+"\n"+include_str!("proxy_privileged.py")))) },"expiresInSeconds":120});
     // Keep the secret-bearing serialized payload zeroized; don't duplicate it in source metadata.
     let mut source = request;
     source.content.zeroize();

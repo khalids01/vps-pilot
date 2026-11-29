@@ -8,10 +8,18 @@ def main():
     inspection = request.get('operation') == 'inspect'
     if inspection:
         request['operation'] = 'inventory'
-    if os.geteuid() == 0 or inspection:
+    if os.geteuid() == 0 or inspection or str(request.get('instanceId', '')).startswith('podman-user:'):
         scope = {'__name__': 'proxy_workspace'}
         exec(WORKER, scope)
         return scope['main'](request)
+    user_proxies = []
+    if request.get('operation') == 'inventory':
+        scope = {'__name__': 'proxy_workspace'}
+        exec(WORKER, scope)
+        try:
+            user_proxies = scope['podman_instances']()
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
     marker = '[VPS Pilot proxy sudo] '
     code = WORKER + ROOT_PROTOCOL
     child = subprocess.Popen(['/usr/bin/sudo','-S','-p',marker,'--','/usr/bin/python3','-I','-S','-u','-c',code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
@@ -44,7 +52,10 @@ def main():
         child.wait(timeout=3)
         if not sent or child.returncode:
             raise ValueError('Administrator command failed. Check sudo access and review again.')
-        return json.loads(output)
+        result = json.loads(output)
+        if user_proxies and 'instances' in result:
+            result['instances'] += user_proxies
+        return result
     finally:
         if child.poll() is None:
             os.killpg(child.pid, signal.SIGKILL); child.wait()

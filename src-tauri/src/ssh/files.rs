@@ -152,10 +152,14 @@ fn missing(error: &SftpError) -> bool {
     matches!(error,SftpError::Status(status) if status.status_code==StatusCode::NoSuchFile)
 }
 fn deployment_private(value: &str) -> bool {
-    value.split('/').any(|part| matches!(part, ".vps-pilot-deploy" | ".vps-pilot-proxy"))
+    value
+        .split('/')
+        .any(|part| matches!(part, ".vps-pilot-deploy" | ".vps-pilot-proxy"))
 }
 fn path(value: &str) -> Result<(), String> {
-    if deployment_private(value) { return Err("Deployment credentials and proxy backups are private app metadata.".into()); }
+    if deployment_private(value) {
+        return Err("Deployment credentials and proxy backups are private app metadata.".into());
+    }
     if value.is_empty()
         || value.len() > 4096
         || value.chars().any(char::is_control)
@@ -187,7 +191,9 @@ fn parent(value: &str) -> &str {
         .unwrap_or("/")
 }
 fn writable(value: &str) -> Result<(), String> {
-    if deployment_private(value) { return Err("Deployment credentials and proxy backups are protected.".into()); }
+    if deployment_private(value) {
+        return Err("Deployment credentials and proxy backups are protected.".into());
+    }
     let protected = [
         "/proc",
         "/sys",

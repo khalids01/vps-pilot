@@ -2,7 +2,8 @@ export interface ProxyInstance {
   id: string;
   identity: string;
   manager: "caddy" | "nginx" | "traefik";
-  kind: "system" | "docker";
+  kind: "system" | "docker" | "podman";
+  rootless?: boolean;
   name: string;
   status: string;
   config: string;
@@ -30,9 +31,11 @@ export interface ProxyResult {
   message?: string;
   logs?: string;
   backupId?: string;
+  upstream?: { host: string; port: number; status: number };
 }
 export type ProxyOperation =
   | "inventory"
+  | "upstream"
   | "open"
   | "logs"
   | "validate"
@@ -41,6 +44,8 @@ export type ProxyOperation =
   | "restart"
   | "restore";
 export interface ProxyIntent {
+  host?: string;
+  port?: number;
   operation: ProxyOperation;
   instanceId?: string;
   identity?: string;

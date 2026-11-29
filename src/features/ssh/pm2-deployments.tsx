@@ -329,13 +329,7 @@ export function Pm2Deployments({
       className={apps.length ? "space-y-3 border-t pt-4" : ""}
       aria-label="Deployments"
     >
-      <div
-        className={
-          apps.length || editing
-            ? "flex flex-wrap items-center gap-2"
-            : "hidden"
-        }
-      >
+      <div className="flex flex-wrap items-center gap-2">
         <h2 className="mr-auto font-semibold">Deployments</h2>
         <Button
           variant="outline"

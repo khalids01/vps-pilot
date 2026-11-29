@@ -325,6 +325,8 @@ def check_process(config, folder, pm2, env):
     if not current:
         return None
     require(len(current) == 1 and record.get('process') == current[0].get('pm_id') and current[0].get('pm2_env', {}).get('pm_cwd') == str(project_folder(folder, config['workdir'])), 'PM2 name is already used or the managed process changed.')
+    actual = current[0].get('pm2_env', {})
+    require(record.get('launch') == config['launch'] and record.get('executable') == actual.get('pm_exec_path') and record.get('arguments') == actual.get('args'), 'PM2 launch settings changed. Review the existing process before deploying; its launch command was not replaced.')
     return current[0]
 
 
@@ -384,6 +386,9 @@ def deploy(config, folder, owner_repo, env):
         item = values[0]
         marker, record = owned(folder, config, owner_repo)
         record['process'] = item['pm_id']
+        record['launch'] = config['launch']
+        record['executable'] = item.get('pm2_env', {}).get('pm_exec_path')
+        record['arguments'] = item.get('pm2_env', {}).get('args')
         # Update only our own private .git marker, never application files.
         temporary = marker.parent / ('vps-pilot-' + os.urandom(8).hex() + '.tmp')
         write_private(temporary, json.dumps(record))
