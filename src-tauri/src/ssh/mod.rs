@@ -1,6 +1,5 @@
 pub mod actions;
 pub mod app_deploy;
-pub mod server_info;
 mod auth;
 mod catalog;
 mod command;
@@ -14,6 +13,7 @@ pub mod monitor;
 pub mod pm2;
 pub mod proxy;
 pub mod proxy_workspace;
+pub mod server_info;
 mod services;
 pub mod setup_access;
 pub mod setup_packages;
