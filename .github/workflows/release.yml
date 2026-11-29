@@ -115,6 +115,7 @@ jobs:
         run: |
           python3 tests/fixtures/app-deploy.test.py
           python3 tests/fixtures/app-deploy-access.test.py
+          python3 tests/fixtures/app-deploy-pm2.test.py
       - name: Check proxy workspace policy
         if: runner.os == 'Linux'
         run: python3 tests/fixtures/proxy-workspace.test.py

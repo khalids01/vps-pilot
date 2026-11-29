@@ -405,36 +405,170 @@ def reserved_ports(env, include_host=True):
     return ports
 
 
-def owns_port(process, port):
-    """Match every listening socket on the selected port to this PM2 process tree.
-    Supports npm/Bun launchers which spawn a child Node process. Failure is closed.
-    """
-    if not process or not isinstance(process.get('pid'), int) or process['pid'] <= 1:
-        return False
-    pids, pending, sockets = set(), [process['pid']], set()
-    try:
-        while pending:
-            pid = pending.pop()
-            if pid in pids:
-                continue
-            pids.add(pid)
-            require(len(pids) <= 128, 'App process tree exceeds its verification limit.')
-            children = pathlib.Path('/proc/%s/task/%s/children' % (pid, pid)).read_text().split()
-            pending += [int(v) for v in children]
-            for entry in pathlib.Path('/proc/%s/fd' % pid).iterdir():
-                with contextlib.suppress(OSError):
+def process_sockets(process):
+    """Read all thread children, including Bun/libuv worker-spawned processes."""
+    require(process and isinstance(process.get('pid'), int) and process['pid'] > 1, 'App process is not running.')
+    root = pathlib.Path('/proc') / str(process['pid'])
+    before = (root / 'stat').read_text().rsplit(')', 1)[1].split()[19]
+    pids, pending, sockets, threads = set(), [process['pid']], set(), 0
+    while pending:
+        pid = pending.pop()
+        if pid in pids:
+            continue
+        pids.add(pid)
+        require(len(pids) <= 128, 'App process tree exceeds its verification limit.')
+        base = pathlib.Path('/proc') / str(pid)
+        try:
+            require(base.stat().st_uid == os.geteuid(), 'App process ownership changed.')
+            for task in (base / 'task').iterdir():
+                threads += 1
+                require(threads <= 1024, 'App thread count exceeds its verification limit.')
+                with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+                    pending.extend(int(value) for value in (task / 'children').read_text().split())
+            for entry in (base / 'fd').iterdir():
+                with contextlib.suppress(FileNotFoundError, ProcessLookupError):
                     target = os.readlink(entry)
                     if target.startswith('socket:['):
                         sockets.add(target[8:-1])
-        found = []
-        for name in ('tcp', 'tcp6'):
-            for line in pathlib.Path('/proc/net/' + name).read_text().splitlines()[1:]:
-                parts = line.split()
-                if len(parts) > 9 and parts[3] == '0A' and int(parts[1].split(':')[-1], 16) == port:
-                    found.append(parts[9])
+        except (FileNotFoundError, ProcessLookupError):
+            if pid == process['pid']:
+                raise
+    require((root / 'stat').read_text().rsplit(')', 1)[1].split()[19] == before, 'App process changed during verification.')
+    return sockets
+
+
+def tcp_listeners():
+    result = []
+    for name in ('tcp', 'tcp6'):
+        with open('/proc/net/' + name) as source:
+            data = source.read(4 * 1024 * 1024 + 1)
+        require(len(data) <= 4 * 1024 * 1024, 'Listening socket inventory exceeds its limit.')
+        for line in data.splitlines()[1:]:
+            parts = line.split()
+            if len(parts) > 9 and parts[3] == '0A':
+                result.append((int(parts[1].split(':')[-1], 16), parts[9]))
+    return result
+
+
+def owns_port(process, port):
+    """Every TCP listener on this port must belong to the verified PM2 tree."""
+    try:
+        sockets = process_sockets(process)
+        found = [inode for value, inode in tcp_listeners() if value == port]
         return bool(found) and all(inode in sockets for inode in found)
-    except (OSError, ValueError):
+    except (Refused, OSError, ValueError, IndexError):
         return False
+
+
+def launch_spec(config, workdir, env):
+    try:
+        args = shlex.split(config['launch'])
+    except ValueError:
+        raise Refused('The PM2 launch command has unmatched quotes.') from None
+    require(args and not args[0].startswith('-'), 'Enter a launch executable and its arguments.')
+    executable = shutil.which(args[0], path=env['PATH'])
+    if executable:
+        # Execute runtime/package-manager binaries directly, never as Node source.
+        return executable, args[1:], 'none'
+    target = no_links(workdir / args[0])
+    require(target.is_relative_to(workdir) and target.is_file(), 'Launch executable is missing. Check the command and working folder.')
+    runtime = {'.js': 'node', '.cjs': 'node', '.mjs': 'node', '.ts': 'bun', '.tsx': 'bun', '.sh': 'bash'}.get(target.suffix)
+    if runtime:
+        interpreter = shutil.which(runtime, path=env['PATH'])
+        require(interpreter, 'The launch file needs ' + runtime + ' installed for this VPS account.')
+        return interpreter, [str(target), *args[1:]], 'none'
+    require(os.access(target, os.X_OK), 'Launch file is not executable. Choose an installed runtime and its entry file.')
+    return str(target), args[1:], 'none'
+
+
+def same_launch(process, reference):
+    actual, expected = process.get('pm2_env', {}), reference.get('pm2_env', {})
+    return all(process.get(key) == reference.get(key) for key in ('pm_id', 'name')) and all(actual.get(key) == expected.get(key) for key in ('pm_cwd', 'pm_exec_path', 'args', 'exec_interpreter', 'created_at'))
+
+
+def startup_log_hint(process, env):
+    """Classify a bounded private read; never project any application log text."""
+    try:
+        logs = no_links(pathlib.Path(env.get('PM2_HOME', str(pathlib.Path.home() / '.pm2'))) / 'logs')
+        path = no_links(process.get('pm2_env', {}).get('pm_err_log_path', ''))
+        require(path.is_relative_to(logs), 'Nonstandard PM2 log path.')
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, 'rb') as source:
+            info = os.fstat(source.fileno())
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid(), 'Unsafe PM2 log.')
+            source.seek(max(0, info.st_size - 16384))
+            output = source.read(16384).lower()
+    except (Refused, OSError, ValueError, TypeError):
+        return ''
+    for markers, hint in [
+        ((b'eaddrinuse', b'address already in use'), 'The startup log reports an address/port conflict. Check hard-coded ports and the start script.'),
+        ((b'module_not_found', b'err_module_not_found', b'cannot find module', b'module not found', b'script not found'), 'The startup log reports a missing module or start script. Check production dependencies and build output.'),
+        ((b'econnrefused', b'connection refused'), 'The startup log reports a refused service connection. Check the app’s database/cache/service endpoints.'),
+        ((b'syntaxerror:',), 'The startup log reports a syntax error. Check the selected runtime and compiled entry file.'),
+    ]:
+        if any(marker in output for marker in markers):
+            return ' ' + hint
+    return ''
+
+
+def startup_problem(process, port, restarted=False):
+    """Only fixed diagnostics and numeric process/socket metadata leave the VPS."""
+    details = process.get('pm2_env', {})
+    status = details.get('status')
+    if status not in ('online', 'stopped', 'errored', 'launching', 'waiting restart', 'stopping'):
+        status = 'unknown'
+    exit_code = details.get('exit_code')
+    suffix = ' PM2 status: ' + status + (', exit ' + str(exit_code) if type(exit_code) is int and 0 <= exit_code <= 255 else '') + '.'
+    try:
+        sockets = process_sockets(process)
+        ports = sorted({value for value, inode in tcp_listeners() if inode in sockets})
+    except (Refused, OSError, ValueError, IndexError):
+        ports = []
+    if ports and port not in ports:
+        return 'The app is listening on ' + ', '.join(map(str, ports[:8])) + ', but this workflow requires PORT=' + str(port) + '. Make the start script use this port or update the workflow. No port was changed automatically.' + suffix
+    if restarted or status in ('stopped', 'errored', 'waiting restart') or (type(exit_code) is int and exit_code != 0):
+        return 'The app exited or restarted before startup verification. Check its start script, production build and required environment values.' + suffix
+    if port in ports:
+        return 'The expected port did not remain exclusively owned by this app with a stable PM2 process. Check for a competing listener or repeated restarts.' + suffix
+    return 'The app did not open TCP port ' + str(port) + ' within 60 seconds. Check the start script, environment and external-service connections; PM2 online alone does not confirm readiness.' + suffix
+
+
+def verify_startup(config, folder, pm2, env, item, seconds=60):
+    deadline, previous, stable = time.monotonic() + seconds, None, 0
+    last = item
+    while time.monotonic() < deadline:
+        current = next((p for p in pm2_processes(pm2, env) if p.get('pm_id') == item['pm_id']), None)
+        require(current and same_launch(current, item), 'PM2 process identity changed during startup. No process was stopped; inspect the server before retrying.')
+        last = current
+        signature = current.get('pm2_env', {})
+        identity = current.get('pid'), signature.get('restart_time')
+        if signature.get('status') in ('stopped', 'errored', 'waiting restart') or signature.get('restart_time', 0) > item.get('pm2_env', {}).get('restart_time', 0):
+            break
+        if signature.get('status') == 'online' and owns_port(current, config['port']):
+            stable = stable + 1 if identity == previous else 1
+            if stable >= 3:
+                return
+        else:
+            stable = 0
+        previous = identity
+        time.sleep(1)
+    restarted = last.get('pm2_env', {}).get('restart_time', 0) > item.get('pm2_env', {}).get('restart_time', 0)
+    message = startup_problem(last, config['port'], restarted=restarted) + startup_log_hint(last, env)
+    # Stop only the exact workflow-owned launch, never a name, namespace or all.
+    # Keep the registration/marker so an explicit retry can safely reuse it.
+    try:
+        current = check_process(config, folder, pm2, env)
+    except (Refused, OSError, ValueError):
+        raise Refused(message + ' Process ownership changed; nothing was stopped. Inspect PM2 before retrying.') from None
+    if current and same_launch(current, item) and current.get('pid') == last.get('pid') and current.get('pm2_env', {}).get('restart_time') == last.get('pm2_env', {}).get('restart_time'):
+        try:
+            checked([pm2, 'stop', str(current['pm_id'])], env=env)
+            message += ' Only this workflow’s failed PM2 process was stopped; its registration was kept for retry.'
+        except Refused:
+            message += ' The failed process could not be stopped. Inspect its PM2 state before retrying.'
+    else:
+        message += ' Process identity changed; nothing was stopped. Inspect PM2 before retrying.'
+    raise Refused(message)
 
 
 def check_port(config, existing, env):
@@ -458,6 +592,7 @@ def check_process(config, folder, pm2, env):
         return None
     require(len(current) == 1 and record.get('process') == current[0].get('pm_id') and current[0].get('pm2_env', {}).get('pm_cwd') == str(project_folder(folder, config['workdir'])), 'PM2 name is already used or the managed process changed.')
     actual = current[0].get('pm2_env', {})
+    require(('createdAt' not in record or record['createdAt'] == actual.get('created_at')) and ('interpreter' not in record or record['interpreter'] == actual.get('exec_interpreter')), 'PM2 registration identity changed. Inspect this process before deploying.')
     require(record.get('launch') == config['launch'] and record.get('executable') == actual.get('pm_exec_path') and record.get('arguments') == actual.get('args'), 'PM2 launch settings changed. Review the existing process before deploying; its launch command was not replaced.')
     return current[0]
 
@@ -503,38 +638,33 @@ def deploy(config, folder, owner_repo, env):
     current = check_process(config, folder, pm2, env)
     require((current or {}).get('pm_id') == (existing or {}).get('pm_id') and (current or {}).get('pid') == (existing or {}).get('pid'), 'PM2 process changed while commands ran; launch was skipped.')
     def start():
+        executable, arguments, interpreter = launch_spec(config, workdir, runenv)
+        options = ['--interpreter', interpreter, '--max-restarts', '3', '--restart-delay', '2000']
         if existing:
-            checked([pm2, 'restart', str(existing['pm_id']), '--update-env'], env=runenv, cwd=workdir)
+            # An explicit retry updates only this verified numeric ID.
+            require(existing.get('pm2_env', {}).get('pm_exec_path') == executable and (existing.get('pm2_env', {}).get('args') or []) == arguments, 'Resolved launch executable changed. Review this owned PM2 process before retrying.')
+            checked([pm2, 'restart', str(existing['pm_id']), '--update-env', *options], env=runenv, cwd=workdir)
         else:
-            args = shlex.split(config['launch'])
-            require(args and not args[0].startswith('-'), 'Enter a launch executable and its arguments.')
-            executable = shutil.which(args[0], path=runenv['PATH'])
-            if not executable:
-                executable = str(no_links(workdir / args[0]))
-                require(pathlib.Path(executable).is_relative_to(folder), 'Launch executable must belong to the project or installed runtime.')
-            checked([pm2, 'start', executable, '--name', config['name'], '--cwd', str(workdir), '--', *args[1:]], env=runenv, cwd=workdir)
+            # Refuse PM2 ecosystem-file interpretation: one workflow launches one process.
+            require(not any(value in executable for value in ('.json', '.yml', '.yaml', '.config.js', '.config.cjs', '.config.mjs')), 'Choose a runtime command or entry file, not a PM2 ecosystem configuration.')
+            checked([pm2, 'start', executable, '--name', config['name'], '--cwd', str(workdir), *options, '--', *arguments], env=runenv, cwd=workdir)
         values = [p for p in pm2_processes(pm2, env) if p.get('name') == config['name']]
         require(len(values) == 1 and values[0].get('pm2_env', {}).get('pm_cwd') == str(workdir), 'PM2 launch identity could not be verified. Inspect the server.')
         item = values[0]
+        actual = item.get('pm2_env', {})
+        require(actual.get('pm_exec_path') == executable and (actual.get('args') or []) == arguments and actual.get('exec_interpreter') == interpreter, 'PM2 started with unexpected launch settings. Inspect the server before retrying.')
         marker, record = owned(folder, config, owner_repo)
         record['process'] = item['pm_id']
         record['launch'] = config['launch']
         record['executable'] = item.get('pm2_env', {}).get('pm_exec_path')
         record['arguments'] = item.get('pm2_env', {}).get('args')
+        record['createdAt'] = actual.get('created_at')
+        record['interpreter'] = actual.get('exec_interpreter')
         # Update only our own private .git marker, never application files.
         temporary = marker.parent / ('vps-pilot-' + os.urandom(8).hex() + '.tmp')
         write_private(temporary, json.dumps(record))
         os.replace(temporary, marker)
-        previous = None
-        for _ in range(15):
-            time.sleep(1)
-            current = next((p for p in pm2_processes(pm2, env) if p.get('pm_id') == item['pm_id']), None)
-            signature = (current or {}).get('pm2_env', {})
-            identity = (current or {}).get('pid'), signature.get('restart_time')
-            if signature.get('status') == 'online' and owns_port(current, config['port']) and identity == previous:
-                return
-            previous = identity if signature.get('status') == 'online' and owns_port(current, config['port']) else None
-        raise Refused('PM2 did not stay online with the expected listening port. Inspect the app; no automatic restart or rollback was attempted.')
+        verify_startup(config, folder, pm2, env, item)
     step(index, 'Start with PM2 and verify port', start)
 
 

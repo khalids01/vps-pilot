@@ -105,3 +105,26 @@ OpenSSH/Git fixture verifies the complete oversized-metadata → SSH authenticat
 an unauthorized key and refuses an actual server host-key mismatch. A separate
 read-only check verifies a public GitHub HTTPS repository without credentials.
 No important VPS or private GitHub repository was accessed for testing.
+
+
+## PM2 startup correction — 2026-11-29
+
+Use explicit direct execution for runtime/package-manager binaries and verify the
+actual PM2 executable, interpreter and arguments. Track the PM2 registration's
+creation timestamp in new ownership records; older records remain compatible.
+Read child lists for every process thread, with bounded process/thread traversal,
+so worker-spawned listeners are included without exempting unrelated listeners.
+Require three consecutive healthy checks within 60 seconds instead of 15 seconds.
+A crash/restart or readiness failure stops only the freshly revalidated owned
+numeric PM2 ID, retains its registration and marker, and requires explicit retry.
+Never stop by name, namespace or all; refuse cleanup if ownership/identity changed.
+Startup errors project only fixed categories, status, numeric exit codes and owned
+ports. A bounded read of a regular owner-owned PM2 error log within PM2_HOME/logs
+can add a fixed hint; no raw log text or environment contents cross IPC. The UI
+reviews failed-startup behavior and refreshes PM2 inventory even after failure.
+
+Real isolated Bun/TypeScript and Node/PM2 fixtures cover multiple apps, redeploy,
+startup beyond 15 seconds, crashes, wrong ports, stopped registration retry,
+occupied-port rejection, worker-thread child ownership and secret suppression.
+Offline tests cover identity replacement, lost ownership, numeric-ID-only stop,
+readiness stability and safe log classification. No important VPS was contacted.

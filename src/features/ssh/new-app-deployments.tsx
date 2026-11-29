@@ -111,14 +111,17 @@ export function NewAppDeployments({
             `PM2 · ${app.launch} · PORT=${app.port}`,
           ],
           execute: async (output) => {
-            await appOperation(
-              capturedProfile,
-              capturedConnection,
-              app,
-              "deploy",
-              (event) => output.onmessage(event),
-            );
-            await onDeployed();
+            try {
+              await appOperation(
+                capturedProfile,
+                capturedConnection,
+                app,
+                "deploy",
+                (event) => output.onmessage(event),
+              );
+            } finally {
+              await onDeployed().catch(() => {});
+            }
           },
         })),
       );
@@ -331,7 +334,9 @@ export function NewAppDeployments({
             other selected apps continue. Commands run with your account’s
             permissions. Port checks cover host listeners and accessible local
             container reservations; other users’ rootless engines may be
-            invisible. Domain routing is configured separately.
+            invisible. PM2 startup is verified for up to 60 seconds. If startup
+            fails, only this workflow’s verified process is stopped and kept for
+            an explicit retry. Domain routing is configured separately.
           </p>
           {error && (
             <p role="alert" className="text-sm text-destructive">

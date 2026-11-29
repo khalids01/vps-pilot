@@ -1,6 +1,6 @@
-# VPS Pilot 0.2.22
+# VPS Pilot 0.2.23
 
-- Fix GitHub repository access testing when GitHub’s public host-key metadata exceeds 64 KB, while keeping a bounded download and strict SSH host verification.
-- Show clear errors for missing or rejected deploy keys, API rate limits, TLS/DNS problems and blocked GitHub connections. Deploy-key access does not require GitHub account login inside VPS Pilot.
-- Accept accessible empty repositories and repair interrupted app-owned host-key caches safely.
-- Clear previously verified access after a failed retest and bound access checks separately from long deployments.
+- Execute PM2 runtime/package-manager commands with an explicit interpreter and verify executable, arguments and process identity.
+- Verify listeners across all runtime threads, including worker-spawned children, and allow up to 60 seconds for startup with three consecutive healthy checks.
+- Report crashes, exit codes, wrong ports and fixed startup-error categories without exposing application logs or secrets.
+- Stop only the verified workflow-owned process after failed startup, retain its registration for an explicit retry, and refresh the process list after failures.

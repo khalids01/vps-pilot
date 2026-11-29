@@ -18,7 +18,7 @@ test.beforeEach(async ({ page }) => {
         if (cmd === "ssh_profiles") return [profile];
         if (cmd === "ssh_statuses") return [{ profileId: id, connectionId: "fixture-connection", status: "connected", error: null }];
         if (cmd === "ssh_incoming_connections") return { port: 22, connections: [] };
-        if (cmd === "ssh_pm2_status") return { installed: true, processes: [] };
+        if (cmd === "ssh_pm2_status") { w.__pm2Reads = (w.__pm2Reads ?? 0) + 1; return { installed: true, processes: [] }; }
         if (cmd === "ssh_pm2_workflows_load") return '{"version":1,"apps":[]}';
         if (cmd === "ssh_app_workflows_load") return localStorage.getItem("fixture-apps") ?? '{"version":1,"apps":[]}';
         if (cmd === "ssh_app_workflows_save") { if (w.__saveFailure) throw "Fixture save failed"; localStorage.setItem("fixture-apps", args.value); return null; }
@@ -33,6 +33,7 @@ test.beforeEach(async ({ page }) => {
             for (let step = 0; step < request.app.commands.length + 4; step++) {
               args.output.onmessage({ step, status: "running" });
               if (w.__failFirst && request.app.name === "one" && step === 3) { args.output.onmessage({ step, status: "failed", code: 17 }); throw "Fixture install failed"; }
+              if (w.__startupFailure && step === request.app.commands.length + 3) throw "The app is listening on 3000, but this workflow requires PORT=4001. Only this workflow’s failed PM2 process was stopped; its registration was kept for retry.";
               args.output.onmessage({ step, status: "succeeded", code: 0 });
             }
             return { message: "Process verified." };
@@ -187,4 +188,22 @@ test("a failed repository retest clears verified access before clone preparation
   await expect(dialog.getByRole("alert")).toContainText("GitHub rejected this deploy key");
   await dialog.getByRole("button", { name: "2. Setup", exact: true }).click();
   await expect(dialog.getByRole("button", { name: "Clone / prepare repository", exact: true })).toBeDisabled();
+});
+
+
+test("failed PM2 startup shows its diagnostic and refreshes process state", async ({ page }) => {
+  await page.addInitScript((id) => {
+    (window as any).__startupFailure = true;
+    localStorage.setItem("fixture-apps", JSON.stringify({ version: 1, apps: [{ id: crypto.randomUUID(), profileId: id, name: "web", repository: "https://github.com/example/web", branch: "", folder: "/home/deployer/web", workdir: "", deployKey: false, envFile: "", commands: ["bun run build"], launch: "bun run start", port: 4001, domain: "" }] }));
+  }, profileId);
+  await page.goto("/");
+  await page.getByRole("button", { name: "PM2", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__pm2Reads ?? 0)).toBeGreaterThan(0);
+  const before = await page.evaluate(() => (window as any).__pm2Reads);
+  await page.getByRole("button", { name: "Deploy all", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText("only this workflow’s verified process is stopped");
+  await page.getByRole("dialog").getByRole("button", { name: "Deploy", exact: true }).click();
+  await expect(page.getByRole("tab", { name: /web.*Failed/ })).toBeVisible();
+  await expect(page.getByText(/The app is listening on 3000/).first()).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as any).__pm2Reads)).toBeGreaterThan(before);
 });
