@@ -1,6 +1,7 @@
 // Deliberately fictional. These fixtures never represent a real SSH connection.
 export const toolIds = [
   "overview",
+  "server-info",
   "quick-setup",
   "ssh-access",
   "terminal",

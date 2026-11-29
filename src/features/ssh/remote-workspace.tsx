@@ -8,6 +8,7 @@ import {
   ListChecks,
   Network,
   Pencil,
+  Server,
   Shield,
   Terminal,
   Unplug,
@@ -30,6 +31,7 @@ import { RemoteActions } from "./remote-actions";
 import { RemoteInspection } from "./remote-inspection";
 import { RemotePm2 } from "./remote-pm2";
 import { RemoteProxy } from "./remote-proxy";
+import { ServerInfo } from "./server-info";
 import { SshConnections } from "./ssh-connections";
 
 const ConfigurationWorkspace = lazy(() =>
@@ -132,6 +134,7 @@ function RemoteWorkspaceContent({
   const queryClient = useQueryClient();
   const labels: Record<ToolId, string> = {
     overview: "Overview",
+    "server-info": "Server Info",
     "quick-setup": "Quick Setup",
     "ssh-access": "SSH Access",
     terminal: "Terminal",
@@ -301,6 +304,7 @@ function RemoteWorkspaceContent({
               <SidebarMenu>
                 {[
                   { label: "Overview", icon: LayoutDashboard },
+                  { label: "Server Info", icon: Server },
                   { label: "Quick Setup", icon: ListChecks },
                   { label: "SSH Access", icon: KeyRound },
                   { label: "Terminal", icon: Terminal },
@@ -379,12 +383,22 @@ function RemoteWorkspaceContent({
                   />
                 </div>
               )}
+              {selectedTool === "server-info" && (
+                <ServerInfo
+                  profile={profile}
+                  connected={connected}
+                  connectionId={status?.connectionId}
+                  active={active && !settingsOpen}
+                  onNavigate={onSelectTool}
+                />
+              )}
               {pm2Opened && (
                 <div className={selectedTool === "pm2" ? "block" : "hidden"}>
                   <RemotePm2
                     profile={profile}
                     connected={connected}
                     active={active && tool === "PM2" && !settingsOpen}
+                    onNavigate={onSelectTool}
                   />
                 </div>
               )}
@@ -427,6 +441,7 @@ function RemoteWorkspaceContent({
               )}
               <div
                 className={
+                  tool === "Server Info" ||
                   tool === "Quick Setup" ||
                   tool === "SSH Access" ||
                   tool === "Terminal" ||

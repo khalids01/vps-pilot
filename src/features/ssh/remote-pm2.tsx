@@ -12,9 +12,11 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
+import type { ToolId } from "@/features/workspace/fixtures";
 import { type ServerProfile, safeError } from "./api";
 import { useConfiguration } from "./configuration-context";
 import { filesApi, type RemoteDirectory } from "./files-api";
+import { NewAppDeployments } from "./new-app-deployments";
 import { Pm2Deployments } from "./pm2-deployments";
 import { ProjectCommandRunner, ProjectMenu } from "./pm2-project-actions";
 import { usePm2Runs } from "./pm2-run-panel";
@@ -37,13 +39,17 @@ export function RemotePm2({
   profile,
   connected,
   active = true,
+  onNavigate,
 }: {
   profile: ServerProfile;
   connected: boolean;
   active?: boolean;
+  onNavigate?: (tool: ToolId) => void;
 }) {
   const { connectionId } = useConfiguration();
   const folderId = useId();
+  const [newAppOpen, setNewAppOpen] = useState(false);
+  const closeNewApp = useCallback(() => setNewAppOpen(false), []);
   const runs = usePm2Runs(profile, connectionId);
   const [envProject, setEnvProject] = useState<{
     process: Process;
@@ -279,23 +285,9 @@ export function RemotePm2({
           <Button
             variant="outline"
             disabled={busy || !connected}
-            onClick={() =>
-              setEditProject({
-                process: {
-                  id: -1,
-                  name: "",
-                  folder: "",
-                  status: "",
-                  uptime: null,
-                  restarts: 0,
-                  cpu: 0,
-                  memory: 0,
-                },
-                nonce: Date.now(),
-              })
-            }
+            onClick={() => setNewAppOpen(true)}
           >
-            New app
+            Deploy new app
           </Button>
           <Menu>
             <MenuTrigger
@@ -448,7 +440,6 @@ export function RemotePm2({
             </table>
           </div>
           <Pm2Deployments seed={editProject} profileId={profile.id} />
-          {runs.panel}
           {selected && !review && (
             <div className="space-y-3 rounded-lg border p-4">
               <h2>{selected.name}</h2>
@@ -567,7 +558,18 @@ export function RemotePm2({
           </Dialog>
         </>
       )}
-      {availability !== "ready" && runs.panel}
+      <NewAppDeployments
+        profile={profile}
+        connectionId={connectionId}
+        connected={connected}
+        active={active}
+        open={newAppOpen}
+        onClose={closeNewApp}
+        onTasks={runs.startTasks}
+        onDeployed={refresh}
+        onNavigate={onNavigate}
+      />
+      {runs.panel}
       {output && (
         <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded-md border p-3 text-xs">
           {output}

@@ -15,6 +15,7 @@ import { useFleet } from "./fleet-store";
 
 const tools: Record<ToolId, string> = {
   overview: "Overview",
+  "server-info": "Server Info",
   "quick-setup": "Quick Setup",
   "ssh-access": "SSH Access",
   terminal: "Terminal",

@@ -28,6 +28,12 @@ class Refused(Exception):
     pass
 
 
+class CommandFailed(Refused):
+    def __init__(self, code):
+        self.code = code
+        super().__init__('Command failed (exit ' + str(code) + '). Output is withheld because deployment commands can print secrets. Inspect the app on the server before retrying.')
+
+
 def require(condition, message):
     if not condition:
         raise Refused(message)
@@ -113,7 +119,8 @@ def command(args, env=None, cwd=None, seconds=45):
 
 def checked(args, **kwargs):
     code, data = command(args, **kwargs)
-    require(code == 0, 'Command failed. Output is withheld because deployment commands can print secrets. Inspect the app on the server before retrying.')
+    if code != 0:
+        raise CommandFailed(code)
     return data
 
 
@@ -226,7 +233,7 @@ def examples(folder):
             break
         directories[:] = [d for d in directories if d not in ('.git', 'node_modules', '.next', 'dist', 'build', 'vendor') and not (pathlib.Path(parent) / d).is_symlink() and len((pathlib.Path(parent) / d).relative_to(folder).parts) <= 4]
         for name in files:
-            if name in ('.env.example', '.env.sample', '.env.template') and not (pathlib.Path(parent) / name).is_symlink():
+            if name in ('.env.example', '.env.sample', '.env.template', 'env.example') and not (pathlib.Path(parent) / name).is_symlink():
                 result.append(str((pathlib.Path(parent) / name).relative_to(folder)))
     return sorted(result)
 
@@ -242,8 +249,8 @@ def listeners():
     return ports
 
 
-def reserved_ports(env):
-    ports = listeners()
+def reserved_ports(env, include_host=True):
+    ports = listeners() if include_host else set()
     for engine in ('docker', 'podman'):
         if not shutil.which(engine, path=env['PATH']):
             continue
@@ -264,6 +271,44 @@ def reserved_ports(env):
                         if str(port).isdigit():
                             ports.add(int(port))
     return ports
+
+
+def owns_port(process, port):
+    """Match every listening socket on the selected port to this PM2 process tree.
+    Supports npm/Bun launchers which spawn a child Node process. Failure is closed.
+    """
+    if not process or not isinstance(process.get('pid'), int) or process['pid'] <= 1:
+        return False
+    pids, pending, sockets = set(), [process['pid']], set()
+    try:
+        while pending:
+            pid = pending.pop()
+            if pid in pids:
+                continue
+            pids.add(pid)
+            require(len(pids) <= 128, 'App process tree exceeds its verification limit.')
+            children = pathlib.Path('/proc/%s/task/%s/children' % (pid, pid)).read_text().split()
+            pending += [int(v) for v in children]
+            for entry in pathlib.Path('/proc/%s/fd' % pid).iterdir():
+                with contextlib.suppress(OSError):
+                    target = os.readlink(entry)
+                    if target.startswith('socket:['):
+                        sockets.add(target[8:-1])
+        found = []
+        for name in ('tcp', 'tcp6'):
+            for line in pathlib.Path('/proc/net/' + name).read_text().splitlines()[1:]:
+                parts = line.split()
+                if len(parts) > 9 and parts[3] == '0A' and int(parts[1].split(':')[-1], 16) == port:
+                    found.append(parts[9])
+        return bool(found) and all(inode in sockets for inode in found)
+    except (OSError, ValueError):
+        return False
+
+
+def check_port(config, existing, env):
+    container_ports = reserved_ports(env, include_host=False)
+    require(config['port'] not in container_ports, 'The app port is reserved by a container. Choose another port.')
+    require(config['port'] not in listeners() or owns_port(existing, config['port']), 'The app port is occupied by another process. Choose another port.')
 
 
 def pm2_processes(pm2, env):
@@ -287,34 +332,42 @@ def step(index, label, action):
     emit(step=index, status='running', label=label)
     try:
         value = action()
-    except Exception:
-        emit(step=index, status='failed', message='Step stopped. Later steps were skipped.')
+    except Exception as error:
+        emit(step=index, status='failed', code=getattr(error, 'code', None), message='Step stopped. Later steps were skipped.')
         raise
-    emit(step=index, status='succeeded', code=0)
+    emit(step=index, status='succeeded', code=0, message='Command output withheld to protect environment secrets.' if isinstance(value, bytes) else '')
     return value
 
 
 def deploy(config, folder, owner_repo, env):
     pm2 = shutil.which('pm2', path=env['PATH'])
     require(pm2, 'PM2 is not installed for this account. Install the JS stack in Quick Setup first.')
-    # Refuse occupied ports before any package/build command. Existing owned app
-    # updates are not stopped automatically: explicitly stop it before redeploying.
-    require(config['port'] not in reserved_ports(env), 'The app port is occupied or reserved. Choose another port or stop this app explicitly before redeploying.')
-    clone_index = 0
+    require(shutil.which('ps', path=env['PATH']), 'PM2 process-tree handling requires ps (procps). Install it before deploying.')
+    # Exempt only a verified owned process tree; never another app or a container.
+    # Recheck immediately before launch; external administrators can still race.
+    def preflight():
+        current = check_process(config, folder, pm2, env) if folder.exists() else None
+        require(current is not None or not any(p.get('name') == config['name'] for p in pm2_processes(pm2, env)), 'PM2 name is already used. Choose another process name.')
+        check_port(config, current, env)
+    step(0, 'Check port and process name', preflight)
+    clone_index = 1
     step(clone_index, 'Clone repository', lambda: clone(config, folder, owner_repo, env))
     workdir = project_folder(folder, config['workdir'])
     existing = check_process(config, folder, pm2, env)
-    if config['envFile']:
-        target = no_links(folder / config['envFile'])
-        require(target.is_relative_to(folder) and target.is_file(), 'Environment file is missing. Prepare the repository and use Set up environment before deploying.')
-        info = target.stat()
-        require(info.st_uid == os.geteuid() and not info.st_mode & 0o077, 'Environment file must be owned by this account with owner-only permissions.')
+    def verify_environment():
+        if config['envFile']:
+            target = no_links(folder / config['envFile'], missing=True)
+            require(target.is_relative_to(folder) and target.is_file(), 'Environment file is missing. Prepare the repository and use Set up environment before deploying.')
+            info = target.stat()
+            require(info.st_uid == os.geteuid() and not info.st_mode & 0o077, 'Environment file must be owned by this account with owner-only permissions.')
+    step(2, "Verify environment file", verify_environment)
     runenv = {**env, 'PORT': str(config['port'])}
-    for index, user_command in enumerate(config['commands'], 1):
+    for index, user_command in enumerate(config['commands'], 3):
         step(index, user_command, lambda c=user_command: checked(['/bin/bash', '-c', c], env=runenv, cwd=workdir, seconds=900))
-    index = len(config['commands']) + 1
-    require(config['port'] not in reserved_ports(env), 'Port became occupied during deployment; PM2 start was skipped.')
-    check_process(config, folder, pm2, env)
+    index = len(config['commands']) + 3
+    check_port(config, existing, env)
+    current = check_process(config, folder, pm2, env)
+    require((current or {}).get('pm_id') == (existing or {}).get('pm_id') and (current or {}).get('pid') == (existing or {}).get('pid'), 'PM2 process changed while commands ran; launch was skipped.')
     def start():
         if existing:
             checked([pm2, 'restart', str(existing['pm_id']), '--update-env'], env=runenv, cwd=workdir)
@@ -341,9 +394,9 @@ def deploy(config, folder, owner_repo, env):
             current = next((p for p in pm2_processes(pm2, env) if p.get('pm_id') == item['pm_id']), None)
             signature = (current or {}).get('pm2_env', {})
             identity = (current or {}).get('pid'), signature.get('restart_time')
-            if signature.get('status') == 'online' and config['port'] in listeners() and identity == previous:
+            if signature.get('status') == 'online' and owns_port(current, config['port']) and identity == previous:
                 return
-            previous = identity if signature.get('status') == 'online' and config['port'] in listeners() else None
+            previous = identity if signature.get('status') == 'online' and owns_port(current, config['port']) else None
         raise Refused('PM2 did not stay online with the expected listening port. Inspect the app; no automatic restart or rollback was attempted.')
     step(index, 'Start with PM2 and verify port', start)
 
@@ -353,8 +406,16 @@ def main(request):
     home, env, namespace = context()
     lockfd = os.open(namespace / 'operation.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     private_file(namespace / 'operation.lock')
-    with os.fdopen(lockfd, 'r+') as lock:
+    with os.fdopen(lockfd, 'r+') as lock, contextlib.ExitStack() as resources:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        pm2_home = pathlib.Path(env.get('PM2_HOME', str(home / '.pm2')))
+        pm2_lock = None
+        if pm2_home.is_dir():
+            no_links(pm2_home)
+            pm2_lock = os.open(pm2_home / 'vps-pilot-deploy.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            resources.callback(os.close, pm2_lock)
+            private_file(pm2_home / 'vps-pilot-deploy.lock')
+            fcntl.flock(pm2_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         owner_repo = repo(config['repository'])
         if operation == 'key':
             _, _, public = key_info(owner_repo, namespace, env, create=True)
@@ -370,7 +431,18 @@ def main(request):
         folder = destination(config, home)
         if operation == 'prepare':
             step(0, 'Clone repository', lambda: clone(config, folder, owner_repo, env))
-            emit(status='result', examples=examples(folder))
+            workdir = project_folder(folder, config['workdir'])
+            manager, install = 'npm', 'npm install'
+            for lockfile, candidate, cmd in [('bun.lock','bun','bun install --frozen-lockfile'), ('bun.lockb','bun','bun install --frozen-lockfile'), ('pnpm-lock.yaml','pnpm','pnpm install --frozen-lockfile'), ('yarn.lock','yarn','yarn install --immutable'), ('package-lock.json','npm','npm ci')]:
+                if (workdir / lockfile).is_file():
+                    manager, install = candidate, cmd
+                    break
+            scripts = {}
+            package = workdir / 'package.json'
+            if package.is_file() and not package.is_symlink() and package.stat().st_size <= 262144:
+                with contextlib.suppress(ValueError, OSError):
+                    scripts = json.loads(package.read_text()).get('scripts', {})
+            emit(status='result', examples=examples(folder), packageManager=manager, suggestedCommands=[install] + ([manager + ' run build'] if isinstance(scripts, dict) and 'build' in scripts else []), suggestedLaunch=manager + ' run start' if isinstance(scripts, dict) and 'start' in scripts else None)
         elif operation == 'deploy':
             deploy(config, folder, owner_repo, env)
             emit(status='result', message='PM2 process online and port listening. HTTP, DNS and TLS require separate checks.')

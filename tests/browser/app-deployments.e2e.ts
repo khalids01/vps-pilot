@@ -1,0 +1,124 @@
+import { expect, test } from "@playwright/test";
+const profileId = "11111111-1111-4111-8111-111111111111";
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript((id) => {
+    const w = window as any;
+    w.isTauri = true;
+    const profile = { id, revision: "fixture", name: "Deploy Fixture", host: "192.0.2.10", port: 22, username: "deployer" };
+    localStorage.setItem("vps-pilot:sample-workspace:v1", JSON.stringify({ version: 1, openServerIds: [`remote:${id}`], activeServerId: `remote:${id}`, servers: {} }));
+    const calls: any[] = [], reviews = new Map<string, any>();
+    w.__deployCalls = calls;
+    let callback = 0;
+    w.__TAURI_INTERNALS__ = {
+      transformCallback: () => ++callback, unregisterCallback: () => {},
+      invoke: async (cmd: string, args: any = {}) => {
+        if (cmd === "app_security_status") return { enabled: false, locked: false, available: false };
+        if (cmd === "app_bootstrap") return { settings: { liveStats: false, intervalSeconds: 5, visibleStats: [], zoomPercent: 100 }, documents: {} };
+        if (cmd === "app_save_document") { const old = localStorage.getItem(args.key); if (!args.import || !old) localStorage.setItem(args.key, args.value); return args.import && old ? old : args.value; }
+        if (cmd === "ssh_profiles") return [profile];
+        if (cmd === "ssh_statuses") return [{ profileId: id, connectionId: "fixture-connection", status: "connected", error: null }];
+        if (cmd === "ssh_incoming_connections") return { port: 22, connections: [] };
+        if (cmd === "ssh_pm2_status") return { installed: true, processes: [] };
+        if (cmd === "ssh_pm2_workflows_load") return '{"version":1,"apps":[]}';
+        if (cmd === "ssh_app_workflows_load") return localStorage.getItem("fixture-apps") ?? '{"version":1,"apps":[]}';
+        if (cmd === "ssh_app_workflows_save") { if (w.__saveFailure) throw "Fixture save failed"; localStorage.setItem("fixture-apps", args.value); return null; }
+        if (cmd === "ssh_app_review") { const token = crypto.randomUUID(); reviews.set(token, args.request); return token; }
+        if (cmd === "ssh_app_apply") {
+          const request = reviews.get(args.reviewId); if (!request) throw "Expired"; reviews.delete(args.reviewId);
+          calls.push({ operation: request.operation, name: request.app.name, app: request.app });
+          if (request.operation === "key") return { publicKey: "ssh-ed25519 Zml4dHVyZQ== fixture-public-key" };
+          if (request.operation === "test") return { message: "Repository access verified." };
+          if (request.operation === "prepare") return { examples: ["apps/api/.env.example"], packageManager: "bun", suggestedCommands: ["bun install --frozen-lockfile", "bun run build"], suggestedLaunch: "bun run start" };
+          if (request.operation === "deploy") {
+            for (let step = 0; step < request.app.commands.length + 4; step++) {
+              args.output.onmessage({ step, status: "running" });
+              if (w.__failFirst && request.app.name === "one" && step === 3) { args.output.onmessage({ step, status: "failed", code: 17 }); throw "Fixture install failed"; }
+              args.output.onmessage({ step, status: "succeeded", code: 0 });
+            }
+            return { message: "Process verified." };
+          }
+        }
+        if (cmd === "ssh_project_env_read") return { path: args.path, content: args.path.endsWith(".example") ? "TOKEN=fixture-env-value\n" : w.__envValue ?? "", revision: w.__envValue ? "saved" : "missing", size: 0, permissions: 33152 };
+        if (cmd === "ssh_project_env_review") { w.__envDraft = args.content; return { token: "env-token", path: args.path, bytes: args.content.length, backupPath: null }; }
+        if (cmd === "ssh_file_commit") { w.__envValue = w.__envDraft; return { path: "/home/deployer/apps/web/apps/api/.env", revision: "saved", backupPath: null }; }
+        if (cmd === "ssh_dns_settings_load") return localStorage.getItem("fixture-dns") ?? '{"version":1,"servers":{}}';
+        if (cmd === "ssh_dns_settings_save") { localStorage.setItem("fixture-dns", args.value); return null; }
+        if (cmd === "ssh_server_info") return { hostname: "fixture-host", operatingSystem: "Debian 12", architecture: "x86_64", observedAt: 1795914000, addresses: [{ address: "192.0.2.10", family: "IPv4", interface: "eth0", public: true }], warnings: [], ...(args.domain ? { resolved: ["192.0.2.10"] } : {}) };
+        if (cmd.startsWith("plugin:")) return null;
+        return null;
+      },
+    };
+  }, profileId);
+});
+
+test("new app key, clone, example env and workflow save use the existing modal style", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "PM2", exact: true }).click();
+  await page.getByRole("button", { name: "Deploy new app", exact: true }).click();
+  const dialog = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "Deploy new app" }) });
+  await dialog.getByLabel("GitHub repository", { exact: true }).fill("https://github.com/example/web");
+  await dialog.getByLabel("Clone into", { exact: true }).fill("/home/deployer/apps/web");
+  await dialog.getByRole("button", { name: "Create / show public key" }).click();
+  await expect(dialog.getByRole("textbox", { name: "Deploy public key" })).toHaveValue(/ssh-ed25519/);
+  await dialog.getByRole("button", { name: "Test repository access" }).click();
+  await expect(dialog.getByRole("status")).toContainText("Repository access verified");
+  await dialog.getByRole("button", { name: "Continue", exact: true }).click();
+  await dialog.getByRole("button", { name: "Clone / prepare repository" }).click();
+  await expect(dialog.getByLabel("Environment file inside repo")).toHaveValue("apps/api/.env");
+  await expect(dialog.getByLabel("Deployment command 1", { exact: true })).toHaveValue("bun install --frozen-lockfile");
+  await page.screenshot({ path: "/tmp/vps-pilot-deploy-setup.png" });
+  await dialog.getByRole("button", { name: "Set up environment" }).click();
+  const env = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "Manage env · web" }) });
+  await expect(env.getByLabel("Variable name")).toHaveValue("TOKEN");
+  await env.getByRole("button", { name: "Review changes" }).click();
+  await env.getByRole("button", { name: "Confirm save" }).click();
+  await expect(env.getByRole("status")).toHaveText("Environment saved.");
+  await env.getByRole("button", { name: "Done", exact: true }).click();
+  await dialog.getByLabel("Domain (optional)").fill("web.example.com");
+  await dialog.getByRole("button", { name: "Continue", exact: true }).click();
+  await dialog.getByRole("button", { name: "Save workflow" }).click();
+  await expect(page.getByRole("region", { name: "New app workflows" })).toContainText("web.example.com");
+  const stored = await page.evaluate(() => localStorage.getItem("fixture-apps"));
+  expect(stored).not.toContain("fixture-env-value");
+  expect(stored).not.toContain("PRIVATE");
+  await page.getByRole("button", { name: "Server Info", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Server Info", exact: true }).getByText("web.example.com", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Copy all records" }).click();
+  await expect(page.getByRole("region", { name: "Server Info", exact: true }).getByRole("status")).toHaveText("Copied.");
+  await page.getByRole("button", { name: "Check", exact: true }).click();
+  await expect(page.getByText("Target found", { exact: true })).toBeVisible();
+  await page.screenshot({ path: "/tmp/vps-pilot-server-info.png" });
+});
+
+test("selected apps keep separate run tabs and continue after one fails", async ({ page }) => {
+  await page.addInitScript((id) => {
+    (window as any).__failFirst = true;
+    const apps = ["one", "two"].map((name, index) => ({ id: crypto.randomUUID(), profileId: id, name, repository: `https://github.com/example/${name}`, branch: "", folder: `/home/deployer/apps/${name}`, workdir: "", deployKey: false, envFile: "", commands: ["npm ci", "npm run build"], launch: "npm run start", port: 3100 + index, domain: "" }));
+    localStorage.setItem("fixture-apps", JSON.stringify({ version: 1, apps }));
+  }, profileId);
+  await page.goto("/");
+  await page.getByRole("button", { name: "PM2", exact: true }).click();
+  await page.getByRole("button", { name: "Deploy all", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Deploy", exact: true }).click();
+  await expect(page.getByRole("tab", { name: /one.*Failed/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /two.*Succeeded/ })).toBeVisible();
+  const calls = await page.evaluate(() => (window as any).__deployCalls.filter((call: any) => call.operation === "deploy").map((call: any) => call.name));
+  expect(calls).toEqual(["one", "two"]);
+});
+
+test("narrow form preserves controls and failed saves retain the draft", async ({ page }) => {
+  await page.setViewportSize({ width: 780, height: 800 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "PM2", exact: true }).click();
+  await page.getByRole("button", { name: "Deploy new app", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("GitHub repository", { exact: true }).fill("https://github.com/example/web");
+  await dialog.getByLabel("Clone into", { exact: true }).fill("/home/deployer/apps/web");
+  await dialog.getByRole("button", { name: "3. Review" }).click();
+  await page.evaluate(() => { (window as any).__saveFailure = true; });
+  await dialog.getByRole("button", { name: "Save workflow" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Fixture save failed");
+  await page.evaluate(() => { (window as any).__saveFailure = false; });
+  await dialog.getByRole("button", { name: "Save workflow" }).click();
+  await expect(page.getByRole("region", { name: "New app workflows" })).toContainText("web");
+});

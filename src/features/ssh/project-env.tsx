@@ -26,6 +26,9 @@ export function ProjectEnv({
   name,
   onClose,
   onRestart,
+  initialFilename = ".env",
+  templatePath,
+  allowRestart = true,
 }: {
   profile: ServerProfile;
   connectionId: string | null | undefined;
@@ -33,8 +36,11 @@ export function ProjectEnv({
   name: string;
   onClose: () => void;
   onRestart: () => void;
+  initialFilename?: string;
+  templatePath?: string;
+  allowRestart?: boolean;
 }) {
-  const [filename, setFilename] = useState(".env");
+  const [filename, setFilename] = useState(initialFilename);
   const [file, setFile] = useState<RemoteText | null>(null);
   const [base, setBase] = useState<EnvDocument | null>(null);
   const [entries, setEntries] = useState<EnvEntry[]>([]);
@@ -88,7 +94,14 @@ export function ProjectEnv({
       if (!alive.current) return;
       setFile(result);
       setBase(parsed);
-      setEntries(parsed.entries);
+      if (result.revision === "missing" && templatePath) {
+        const example = await invoke<RemoteText>("ssh_project_env_read", {
+          ...source,
+          path: templatePath,
+        });
+        if (!alive.current) return;
+        setEntries(parseEnv(example.content).entries);
+      } else setEntries(parsed.entries);
       setSaved(false);
     } catch (e) {
       if (alive.current)
@@ -101,7 +114,7 @@ export function ProjectEnv({
   lifecycle.current.onClose = onClose;
   useEffect(() => {
     alive.current = true;
-    void lifecycle.current.load(".env");
+    void lifecycle.current.load(initialFilename);
     const hidden = () => {
       if (document.hidden) lifecycle.current.onClose();
     };
@@ -115,7 +128,7 @@ export function ProjectEnv({
           .reject(lifecycle.current.profileId, token.current)
           .catch(() => {});
     };
-  }, []);
+  }, [initialFilename]);
   function previewPaste() {
     try {
       setImported(parseEnv(paste));
@@ -500,7 +513,7 @@ export function ProjectEnv({
           <Button variant="outline" disabled={busy} onClick={close}>
             Done
           </Button>
-          {saved && (
+          {saved && allowRestart && (
             <Button
               variant="outline"
               onClick={() => {

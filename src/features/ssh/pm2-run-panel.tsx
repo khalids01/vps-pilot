@@ -30,7 +30,14 @@ interface Step {
   duration?: number;
   code?: number;
 }
+export interface RunTask {
+  name: string;
+  folder: string;
+  commands: string[];
+  execute: (output: Channel<Event>) => Promise<void>;
+}
 interface Run {
+  task?: RunTask;
   id: string;
   name: string;
   folder: string;
@@ -43,7 +50,7 @@ interface Run {
   profile: ServerProfile;
   connectionId: string | null | undefined;
 }
-interface Event {
+export interface Event {
   step?: number;
   status: string;
   text?: string;
@@ -74,19 +81,21 @@ export function usePm2Runs(
     let current = 0;
     patch(run.id, (r) => ({ ...r, status: "Running" }));
     try {
-      const reviewId = await invoke<string>("ssh_pm2_review", {
-        deployment: {
-          profileId: run.profile.id,
-          profileRevision: run.profile.revision,
-          connectionId: run.connectionId,
-          folder: run.folder,
-          process: run.project.id,
-          name: run.project.name,
-          cwd: run.project.folder,
-          steps: run.commands,
-          restart: run.restart,
-        },
-      });
+      const reviewId = run.task
+        ? null
+        : await invoke<string>("ssh_pm2_review", {
+            deployment: {
+              profileId: run.profile.id,
+              profileRevision: run.profile.revision,
+              connectionId: run.connectionId,
+              folder: run.folder,
+              process: run.project.id,
+              name: run.project.name,
+              cwd: run.project.folder,
+              steps: run.commands,
+              restart: run.restart,
+            },
+          });
       const output = new Channel<Event>();
       output.onmessage = (event) => {
         if (
@@ -139,7 +148,8 @@ export function usePm2Runs(
           }));
         }
       };
-      await invoke("ssh_pm2_apply", { reviewId, output });
+      if (run.task) await run.task.execute(output);
+      else await invoke("ssh_pm2_apply", { reviewId, output });
       patch(run.id, (r) => ({
         ...r,
         status: "Succeeded",
@@ -188,6 +198,45 @@ export function usePm2Runs(
       project,
       commands: [...commands],
       restart,
+      profile: { ...profile },
+      connectionId,
+    }));
+    count.current += next.length;
+    setRuns((old) => [...old, ...next]);
+    setSelected(next[0]?.id ?? null);
+    setCollapsed(false);
+    for (const run of next)
+      queue.current = queue.current.then(() => execute(run));
+  }
+  function startTasks(tasks: RunTask[]) {
+    if (!connectionId || count.current + tasks.length > 30)
+      throw Error(
+        "Connect first and close finished run tabs before starting more.",
+      );
+    const next: Run[] = tasks.map((task) => ({
+      id: crypto.randomUUID(),
+      name: task.name,
+      folder: task.folder,
+      status: "Queued",
+      task,
+      commands: task.commands,
+      restart: false,
+      steps: task.commands.map((command) => ({
+        id: crypto.randomUUID(),
+        command,
+        status: "Queued",
+        output: "",
+      })),
+      project: {
+        id: -1,
+        name: task.name,
+        folder: task.folder,
+        status: "",
+        uptime: null,
+        restarts: 0,
+        cpu: 0,
+        memory: 0,
+      },
       profile: { ...profile },
       connectionId,
     }));
@@ -312,7 +361,9 @@ export function usePm2Runs(
                           run.profile.revision !== profile.revision
                         }
                         onClick={() =>
-                          start([run.project], run.commands, run.restart)
+                          run.task
+                            ? startTasks([run.task])
+                            : start([run.project], run.commands, run.restart)
                         }
                       >
                         Retry project
@@ -341,5 +392,5 @@ export function usePm2Runs(
         </div>
       </section>
     ) : null;
-  return { start, panel };
+  return { start, startTasks, panel };
 }
