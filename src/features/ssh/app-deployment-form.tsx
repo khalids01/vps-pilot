@@ -84,6 +84,7 @@ export function AppDeploymentForm({
   const [notice, setNotice] = useState("");
   const [directory, setDirectory] = useState<RemoteDirectory | null>(null);
   const alive = useRef(true);
+  const nameEdited = useRef(!!initial.name);
   const id = useId();
   useEffect(() => {
     alive.current = true;
@@ -197,7 +198,10 @@ export function AppDeploymentForm({
           value={app[key]}
           placeholder={placeholder}
           disabled={busy}
-          onChange={(e) => change(key, e.target.value)}
+          onChange={(e) => {
+            if (key === "name") nameEdited.current = true;
+            change(key, e.target.value);
+          }}
         />
       </label>
     );
@@ -253,7 +257,7 @@ export function AppDeploymentForm({
                       "folder",
                       destination(cloneParent, cloneName, value),
                     );
-                    if (!app.name) {
+                    if (!nameEdited.current) {
                       const name = githubRepository(value)?.split("/")[1];
                       if (name) change("name", name);
                     }

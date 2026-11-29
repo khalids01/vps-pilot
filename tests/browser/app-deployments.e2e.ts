@@ -65,7 +65,8 @@ test("new app key, clone, example env and workflow save use the existing modal s
   await page.getByRole("button", { name: "PM2", exact: true }).click();
   await page.getByRole("button", { name: "Deploy new app", exact: true }).click();
   const dialog = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "Deploy new app" }) });
-  await dialog.getByLabel("GitHub repository", { exact: true }).fill("https://github.com/example/web");
+  await dialog.getByLabel("GitHub repository", { exact: true }).pressSequentially("https://github.com/example/web");
+  await expect(dialog.getByLabel("PM2 process name", { exact: true })).toHaveValue("web");
   await dialog.getByRole("button", { name: "Create / show public key" }).click();
   await expect(dialog.getByRole("textbox", { name: "Deploy public key" })).toHaveValue(/ssh-ed25519/);
   await dialog.getByRole("button", { name: "Test repository access" }).click();
@@ -123,6 +124,7 @@ test("narrow form preserves controls and failed saves retain the draft", async (
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("GitHub repository", { exact: true }).fill("https://github.com/example/web");
   await dialog.getByLabel("Parent directory", { exact: true }).fill("/home/deployer/apps");
+  await dialog.getByLabel("Folder name (optional)", { exact: true }).fill("frontend");
   await dialog.getByRole("button", { name: "3. Review" }).click();
   await page.evaluate(() => { (window as any).__saveFailure = true; });
   await dialog.getByRole("button", { name: "Save workflow" }).click();
@@ -130,6 +132,7 @@ test("narrow form preserves controls and failed saves retain the draft", async (
   await page.evaluate(() => { (window as any).__saveFailure = false; });
   await dialog.getByRole("button", { name: "Save workflow" }).click();
   await expect(page.getByRole("region", { name: "New app workflows" })).toContainText("web");
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fixture-apps") ?? "{}").apps[0].folder)).toBe("/home/deployer/apps/frontend");
 });
 
 
