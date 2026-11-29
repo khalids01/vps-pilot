@@ -3,6 +3,12 @@ identifier = "pm2-management"
 description = "Account-scoped PM2 projections and bounded, single-use server/connection-bound reviewed user-authored deployment workflows. No automatic privilege elevation or stored output/credentials."
 commands.allow = [
   "ssh_pm2_status",
+  "ssh_app_workflows_load",
+  "ssh_app_workflows_save",
+  "ssh_app_review",
+  "ssh_app_reject",
+  "ssh_app_apply",
+  "ssh_app_github_settings",
   "ssh_pm2_workflows_load",
   "ssh_pm2_workflows_save",
   "ssh_pm2_review",

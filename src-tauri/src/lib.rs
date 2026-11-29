@@ -31,6 +31,7 @@ pub fn run() {
             Ok(())
         })
         .manage(ssh::pm2::Pm2State::default())
+        .manage(ssh::app_deploy::AppDeployState::default())
         .manage(ssh::proxy_workspace::ProxyWorkspaceState::default())
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Focused(false)) {
@@ -94,6 +95,12 @@ pub fn run() {
                 ssh::ssh_config_hosts,
                 ssh::ssh_parse_command,
                 ssh::pm2::ssh_pm2_status,
+                ssh::app_deploy::ssh_app_workflows_load,
+                ssh::app_deploy::ssh_app_workflows_save,
+                ssh::app_deploy::ssh_app_review,
+                ssh::app_deploy::ssh_app_reject,
+                ssh::app_deploy::ssh_app_apply,
+                ssh::app_deploy::ssh_app_github_settings,
                 ssh::proxy::ssh_proxy_detect,
                 ssh::proxy_workspace::ssh_proxy_workspace_review,
                 ssh::proxy_workspace::ssh_proxy_workspace_execute,

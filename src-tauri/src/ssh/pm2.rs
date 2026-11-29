@@ -80,7 +80,7 @@ pub struct Deployment {
 #[derive(Default)]
 pub struct Pm2State {
     reviews: Mutex<HashMap<String, (Deployment, Instant)>>,
-    running: Mutex<std::collections::HashSet<String>>,
+    pub(super) running: Mutex<std::collections::HashSet<String>>,
 }
 fn default_restart() -> bool {
     true
@@ -133,7 +133,7 @@ pub async fn ssh_pm2_review(
     reviews.insert(id.clone(), (deployment, Instant::now()));
     Ok(id)
 }
-struct RunLease<'a>(&'a Pm2State, String);
+pub(super) struct RunLease<'a>(pub(super) &'a Pm2State, pub(super) String);
 impl Drop for RunLease<'_> {
     fn drop(&mut self) {
         if let Ok(mut running) = self.0.running.lock() {
