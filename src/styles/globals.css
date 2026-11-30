@@ -167,3 +167,18 @@
   [aria-current="page"] {
   color: var(--sidebar-accent-foreground);
 }
+
+@keyframes connection-attention {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgb(251 191 36 / 0);
+  }
+  45% {
+    box-shadow: 0 0 0 3px rgb(251 191 36 / 0.14);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .connection-attention {
+    animation: connection-attention 2.8s ease-in-out infinite;
+  }
+}

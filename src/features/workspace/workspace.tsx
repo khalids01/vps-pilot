@@ -475,6 +475,13 @@ function WorkspaceContent() {
   const setSidebarCollapsed = (sidebarCollapsed: boolean) =>
     setPreferences((current) => ({ ...current, sidebarCollapsed }));
   const fleetOpen = preferences.page === "fleet" || !openServerIds.length;
+  const [connectionErrors, setConnectionErrors] = useState<
+    Record<string, boolean>
+  >({});
+  const [connectionRequest, setConnectionRequest] = useState({
+    id: "",
+    sequence: 0,
+  });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [managerOpen, setManagerOpen] = useState(false);
   const [editProfile, setEditProfile] = useState<ServerProfile | null>(null);
@@ -538,13 +545,6 @@ function WorkspaceContent() {
           ...(tool
             ? {
                 tool,
-                toolTabs: [
-                  ...new Set([
-                    ...(current.servers[id]?.toolTabs ?? []),
-                    current.servers[id]?.tool ?? "overview",
-                    tool,
-                  ]),
-                ],
               }
             : {}),
         },
@@ -697,6 +697,23 @@ function WorkspaceContent() {
                           : "none"
                       }
                       index={index}
+                      connectionError={connectionErrors[id]}
+                      onConnectionAction={
+                        id.startsWith("remote:")
+                          ? () => {
+                              setSettingsOpen(false);
+                              setPreferences((current) => ({
+                                ...current,
+                                page: "server",
+                                activeServerId: id,
+                              }));
+                              setConnectionRequest((current) => ({
+                                id,
+                                sequence: current.sequence + 1,
+                              }));
+                            }
+                          : undefined
+                      }
                       onClose={() => requestClose(id)}
                     />
                   );
@@ -769,6 +786,18 @@ function WorkspaceContent() {
                     active={
                       !fleetOpen && !settingsOpen && activeServerId === id
                     }
+                    onConnectionErrorChange={(error) =>
+                      setConnectionErrors((current) =>
+                        current[id] === error
+                          ? current
+                          : { ...current, [id]: error },
+                      )
+                    }
+                    connectionRequest={
+                      connectionRequest.id === id
+                        ? connectionRequest.sequence
+                        : 0
+                    }
                     selectedTool={preferences.servers[id]?.tool ?? "overview"}
                     openTools={preferences.servers[id]?.toolTabs}
                     splitTools={preferences.servers[id]?.splitTools}
@@ -808,13 +837,6 @@ function WorkspaceContent() {
                           [id]: {
                             ...(current.servers[id] ?? newServerPreferences()),
                             tool,
-                            toolTabs: [
-                              ...new Set([
-                                ...(current.servers[id]?.toolTabs ?? []),
-                                current.servers[id]?.tool ?? "overview",
-                                tool,
-                              ]),
-                            ],
                           },
                         },
                       }));

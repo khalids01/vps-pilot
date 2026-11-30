@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { ConnectionStatus } from "@/features/ssh/api";
+import { ConnectionButton } from "@/features/ssh/connection-button";
 import type { SampleServer } from "./fixtures";
 import type { Environment } from "./fleet-data";
 import { EnvironmentBadge } from "./fleet-store";
@@ -13,6 +14,8 @@ export function ServerTab({
   index,
   environment,
   onClose,
+  onConnectionAction,
+  connectionError,
 }: {
   server: Pick<SampleServer, "id" | "name"> & {
     detail?: string;
@@ -21,6 +24,8 @@ export function ServerTab({
   index: number;
   environment: Environment;
   onClose: () => void;
+  onConnectionAction?: () => void;
+  connectionError?: boolean;
 }) {
   const { ref, handleRef, isDragging } = useSortable({
     id: server.id,
@@ -40,22 +45,29 @@ export function ServerTab({
         aria-label={
           server.detail ? `${server.name} · ${server.detail}` : server.name
         }
-        className="pr-10 pl-8"
+        className={
+          server.detail
+            ? server.connectionStatus === "connected"
+              ? "pr-20 pl-8"
+              : "pr-32 pl-8"
+            : "pr-10 pl-8"
+        }
       >
         <Server className="size-3.5" aria-hidden="true" />
         <Tooltip content={server.detail || server.name}>
           <span>{server.name}</span>
         </Tooltip>
         <EnvironmentBadge environment={environment} />
-        {server.detail && (
-          <span
-            aria-hidden="true"
-            className={`text-[10px] ${server.connectionStatus === "connected" ? "text-primary" : "text-muted-foreground"}`}
-          >
-            SSH{server.connectionStatus === "connected" ? " ●" : ""}
-          </span>
-        )}
       </TabsTrigger>
+      {server.detail && onConnectionAction && (
+        <ConnectionButton
+          error={connectionError}
+          name={server.name}
+          status={server.connectionStatus}
+          onClick={onConnectionAction}
+          className="absolute top-1 right-8 h-7"
+        />
+      )}
       <Button
         ref={handleRef}
         variant="ghost"

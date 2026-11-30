@@ -9,15 +9,19 @@ import {
   ListChecks,
   Network,
   Pencil,
-  PlugZap,
   Server,
   Shield,
   Terminal,
-  Unplug,
   Workflow,
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuTrigger,
+  MenuItem,
+} from "@/components/ui/menu";
 import { useModalBoundary } from "@/components/ui/modal-boundary";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { useAppSettings } from "@/features/settings/app-settings";
@@ -41,6 +45,7 @@ import {
 } from "@/features/workspace/tool-tabs";
 import { CommandActivityProvider } from "./command-activity";
 import { ConfigurationProvider } from "./configuration-context";
+import { ConnectionButton } from "./connection-button";
 import { LiveMetricsProvider } from "./live-metrics";
 import { LiveMetricsBar } from "./live-metrics-view";
 import { RemoteActions } from "./remote-actions";
@@ -109,6 +114,8 @@ interface RemoteWorkspaceProps {
   splitRatio?: number;
   onSplitChange?: (tools: ToolPair | null, ratio: number) => void;
   onToolTabsChange?: (tools: ToolId[], selected: ToolId) => void;
+  connectionRequest?: number;
+  onConnectionErrorChange?: (error: boolean) => void;
   active: boolean;
   onSelectTool: (tool: ToolId) => void;
   onSettings: () => void;
@@ -147,6 +154,8 @@ function RemoteWorkspaceContent({
   status,
   selectedTool: requestedTool,
   openTools,
+  connectionRequest,
+  onConnectionErrorChange,
   splitTools,
   splitRatio,
   onSplitChange,
@@ -188,7 +197,7 @@ function RemoteWorkspaceContent({
   };
   const selectedTool = requestedTool === "helper" ? "overview" : requestedTool;
   const tool = labels[selectedTool];
-  const tabs = toolTabs(openTools, selectedTool);
+  const tabs = toolTabs(openTools);
   const [closingTool, setClosingTool] = useState<ToolId | null>(null);
   function closeTab(id: ToolId) {
     if (pairRef.current?.includes(id)) unsplit();
@@ -205,7 +214,8 @@ function RemoteWorkspaceContent({
   ratioRef.current = ratio;
   const toolArea = useRef<HTMLElement | null>(null);
   const [visited, setVisited] = useState<ToolId[]>([selectedTool]);
-  const visibleTools: ToolId[] = pair ?? [selectedTool];
+  const activePair = pair?.includes(selectedTool) ? pair : null;
+  const visibleTools: ToolId[] = activePair ?? [selectedTool];
   const mountedTools = [...new Set([...visited, ...visibleTools])];
   useEffect(() => {
     setVisited((old) =>
@@ -215,38 +225,23 @@ function RemoteWorkspaceContent({
     );
     if (pairRef.current?.includes(selectedTool))
       focusPane.current = pairRef.current.indexOf(selectedTool);
-    else if (pairRef.current) {
-      const next = [...pairRef.current] as ToolPair;
-      next[focusPane.current] = selectedTool;
-      pairRef.current = next;
-      setPair(next);
-      onSplitChange?.(next, ratioRef.current);
-    }
-  }, [selectedTool, onSplitChange]);
+  }, [selectedTool]);
   function onSelectTool(id: ToolId) {
-    const current = pairRef.current;
-    if (current) {
-      const index = current.indexOf(id);
-      if (index >= 0) focusPane.current = index;
-      else {
-        const next = [...current] as ToolPair;
-        next[focusPane.current] = id;
-        pairRef.current = next;
-        setPair(next);
-        onSplitChange?.(next, ratioRef.current);
-      }
-    }
     navigate(id);
   }
-  function splitWith(id: ToolId) {
-    if (id === selectedTool) return;
-    const next: ToolPair = [selectedTool, id];
+  function openTab(id: ToolId) {
+    onToolTabsChange?.([...new Set([...tabs, id])], id);
+    navigate(id);
+  }
+  function splitTabs(next: ToolPair) {
+    if (next[0] === next[1]) return;
     pairRef.current = next;
     setPair(next);
     focusPane.current = 0;
     setVisited((old) => [...new Set([...old, ...next])]);
     onSplitChange?.(next, ratioRef.current);
-    onToolTabsChange?.([...new Set([...tabs, id])], selectedTool);
+    onToolTabsChange?.([...new Set([...tabs, ...next])], next[0]);
+    navigate(next[0]);
   }
   function unsplit() {
     pairRef.current = null;
@@ -312,6 +307,30 @@ function RemoteWorkspaceContent({
       await refresh();
     }
   }
+  useEffect(() => {
+    onConnectionErrorChange?.(
+      !!error || !!status?.error || status?.status === "failed",
+    );
+  }, [error, status?.error, status?.status, onConnectionErrorChange]);
+  const connectionAction = useRef(() => {});
+  connectionAction.current = () => {
+    if (busy || status?.status === "connecting") return;
+    if (connected) {
+      setDisconnectError("");
+      setDisconnectOpen(true);
+    } else void inspect();
+  };
+  const handledConnectionRequest = useRef(0);
+  useEffect(() => {
+    if (
+      !active ||
+      !connectionRequest ||
+      handledConnectionRequest.current === connectionRequest
+    )
+      return;
+    handledConnectionRequest.current = connectionRequest;
+    connectionAction.current();
+  }, [active, connectionRequest]);
   function renderTool(id: ToolId) {
     const visible = active && !settingsOpen && visibleTools.includes(id);
     switch (id) {
@@ -425,7 +444,8 @@ function RemoteWorkspaceContent({
             selected={selectedTool}
             labels={labels}
             onSelect={onSelectTool}
-            onSplit={splitWith}
+            onSplit={splitTabs}
+            onReorder={(order) => onToolTabsChange?.(order, selectedTool)}
             onClose={(id) => {
               if (["terminal", "pm2", "files", "proxy", "docker"].includes(id))
                 setClosingTool(id);
@@ -433,11 +453,7 @@ function RemoteWorkspaceContent({
             }}
           />
           <SplitToolControls
-            tabs={tabs}
-            selected={selectedTool}
-            pair={pair}
-            labels={labels}
-            onSplit={splitWith}
+            pair={activePair}
             onUnsplit={unsplit}
             onSwap={() => {
               if (!pairRef.current) return;
@@ -496,42 +512,17 @@ function RemoteWorkspaceContent({
               <Pencil aria-hidden="true" />
             </Button>
           </Tooltip>
-          {connected ? (
-            <Tooltip content="Disconnect">
-              <Button
-                aria-label="Disconnect"
-                size="icon-sm"
-                variant="outline"
-                onClick={() => {
-                  setDisconnectError("");
-                  setDisconnectOpen(true);
-                }}
-              >
-                <Unplug />
-              </Button>
-            </Tooltip>
-          ) : (
-            <Tooltip
-              content={
-                busy || status?.status === "connecting"
-                  ? "Connecting…"
-                  : "Connect"
-              }
-            >
-              <Button
-                aria-label={
-                  busy || status?.status === "connecting"
-                    ? "Connecting…"
-                    : "Connect"
-                }
-                size="icon-sm"
-                disabled={!status || busy || status.status === "connecting"}
-                onClick={inspect}
-              >
-                <PlugZap />
-              </Button>
-            </Tooltip>
-          )}
+          <ConnectionButton
+            status={status?.status}
+            error={!!error || !!status?.error}
+            busy={busy}
+            onClick={() => {
+              if (connected) {
+                setDisconnectError("");
+                setDisconnectOpen(true);
+              } else void inspect();
+            }}
+          />
         </div>
       </header>
       {settings.statsPosition === "top" && !settings.statsCollapsed && (
@@ -573,24 +564,51 @@ function RemoteWorkspaceContent({
                   const active = !settingsOpen && label === tool;
                   return (
                     <SidebarMenuItem key={label}>
-                      <SidebarMenuButton
-                        isActive={active}
-                        aria-current={active ? "page" : undefined}
-                        aria-label={label}
-                        tooltip={label}
-                        onClick={() => {
-                          const id = (Object.keys(labels) as ToolId[]).find(
-                            (key) => labels[key] === label,
-                          );
-                          if (id) onSelectTool(id);
-                        }}
-                        className={`h-10 gap-3 px-3 data-active:text-primary! ${active ? "" : "text-muted-foreground"}`}
-                      >
-                        <Icon className="size-4" aria-hidden="true" />
-                        <span className="truncate transition-opacity duration-200 group-data-[collapsible=icon]:opacity-0">
-                          {label}
-                        </span>
-                      </SidebarMenuButton>
+                      <ContextMenu>
+                        <ContextMenuTrigger render={<div />}>
+                          <SidebarMenuButton
+                            isActive={active}
+                            aria-current={active ? "page" : undefined}
+                            aria-label={label}
+                            tooltip={label}
+                            onClick={() => {
+                              const id = (Object.keys(labels) as ToolId[]).find(
+                                (key) => labels[key] === label,
+                              );
+                              if (id) onSelectTool(id);
+                            }}
+                            className={`h-10 gap-3 px-3 data-active:text-primary! ${active ? "" : "text-muted-foreground"}`}
+                          >
+                            <Icon className="size-4" aria-hidden="true" />
+                            <span className="truncate transition-opacity duration-200 group-data-[collapsible=icon]:opacity-0">
+                              {label}
+                            </span>
+                          </SidebarMenuButton>
+                        </ContextMenuTrigger>
+                        <ContextMenuContent>
+                          <MenuItem
+                            onClick={() => {
+                              const id = (Object.keys(labels) as ToolId[]).find(
+                                (key) => labels[key] === label,
+                              );
+                              if (id) openTab(id);
+                            }}
+                          >
+                            Open in new tab
+                          </MenuItem>
+                          <MenuItem
+                            disabled={label === tool}
+                            onClick={() => {
+                              const id = (Object.keys(labels) as ToolId[]).find(
+                                (key) => labels[key] === label,
+                              );
+                              if (id) splitTabs([selectedTool, id]);
+                            }}
+                          >
+                            Open in new tab with split view
+                          </MenuItem>
+                        </ContextMenuContent>
+                      </ContextMenu>
                     </SidebarMenuItem>
                   );
                 })}
@@ -612,7 +630,7 @@ function RemoteWorkspaceContent({
           aria-label={`${profile.name}: Connection`}
           className={`${settingsOpen ? "hidden" : "grid"} relative isolate min-h-0 min-w-0 flex-1 overflow-hidden`}
           style={{
-            gridTemplateColumns: pair
+            gridTemplateColumns: activePair
               ? `minmax(0, ${ratio}fr) 6px minmax(0, ${100 - ratio}fr)`
               : "minmax(0, 1fr)",
           }}
@@ -622,9 +640,9 @@ function RemoteWorkspaceContent({
               key={id}
               aria-label={`${labels[id]} tool view`}
               hidden={!visibleTools.includes(id)}
-              className={`min-h-0 min-w-0 overflow-auto p-4 ${pair && id === selectedTool ? "ring-1 ring-inset ring-primary/40" : ""}`}
+              className={`min-h-0 min-w-0 overflow-auto p-4 ${activePair && id === selectedTool ? "ring-1 ring-inset ring-primary/40" : ""}`}
               style={{
-                gridColumn: pair ? (pair[0] === id ? 1 : 3) : 1,
+                gridColumn: activePair ? (activePair[0] === id ? 1 : 3) : 1,
                 gridRow: 1,
               }}
               onPointerDownCapture={() => {
@@ -634,17 +652,19 @@ function RemoteWorkspaceContent({
                 }
               }}
             >
-              {pair && (
+              {activePair && (
                 <div className="mb-3 border-b pb-2 text-xs font-medium text-muted-foreground">
                   {labels[id]}
                 </div>
               )}
-              <div className={pair ? "w-full" : "mx-auto w-full max-w-6xl"}>
+              <div
+                className={activePair ? "w-full" : "mx-auto w-full max-w-6xl"}
+              >
                 {renderTool(id)}
               </div>
             </section>
           ))}
-          {pair && (
+          {activePair && (
             <ToolDivider
               ratio={ratio}
               container={toolArea}

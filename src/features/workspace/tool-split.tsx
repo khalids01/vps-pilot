@@ -1,80 +1,43 @@
-import { ArrowLeftRight, Columns2, Square } from "lucide-react";
+import { ArrowLeftRight, Square } from "lucide-react";
 import type { RefObject } from "react";
 import { Button } from "@/components/ui/button";
-import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { ToolId } from "./fixtures";
 
 export type ToolPair = [ToolId, ToolId];
 export const clampSplit = (ratio: number) => Math.max(25, Math.min(75, ratio));
 export function SplitToolControls({
-  tabs,
-  selected,
   pair,
-  labels,
-  onSplit,
   onSwap,
   onUnsplit,
 }: {
-  tabs: ToolId[];
-  selected: ToolId;
   pair: ToolPair | null;
-  labels: Record<ToolId, string>;
-  onSplit: (id: ToolId) => void;
   onSwap: () => void;
   onUnsplit: () => void;
 }) {
-  const choices = [
-    ...new Set([...tabs, "terminal", "pm2", "files", "proxy"] as ToolId[]),
-  ].filter((id) => id !== selected);
+  if (!pair) return null;
   return (
     <div className="flex shrink-0 items-center gap-1">
-      <Menu>
-        <Tooltip content="Split tool view">
-          <MenuTrigger
-            render={
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label="Split tool view"
-              >
-                <Columns2 />
-              </Button>
-            }
-          />
-        </Tooltip>
-        <MenuContent>
-          {choices.map((id) => (
-            <MenuItem key={id} onClick={() => onSplit(id)}>
-              Split with {labels[id]}
-            </MenuItem>
-          ))}
-        </MenuContent>
-      </Menu>
-      {pair && (
-        <>
-          <Tooltip content="Swap split views">
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label="Swap split views"
-              onClick={onSwap}
-            >
-              <ArrowLeftRight />
-            </Button>
-          </Tooltip>
-          <Tooltip content="Unsplit tools">
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label="Unsplit tools"
-              onClick={onUnsplit}
-            >
-              <Square />
-            </Button>
-          </Tooltip>
-        </>
-      )}
+      <Tooltip content="Swap split views">
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label="Swap split views"
+          onClick={onSwap}
+        >
+          <ArrowLeftRight />
+        </Button>
+      </Tooltip>
+      <Tooltip content="Unsplit tools">
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label="Unsplit tools"
+          onClick={onUnsplit}
+        >
+          <Square />
+        </Button>
+      </Tooltip>
     </div>
   );
 }

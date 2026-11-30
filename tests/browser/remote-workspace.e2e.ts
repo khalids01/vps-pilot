@@ -690,7 +690,11 @@ test.beforeEach(async ({ page }) => {
             return {...existing};
           }
           if (cmd === "ssh_incoming_connections") return {port:args.profileId===first?22:2222,connections:Array.from({length:args.profileId===first?3:1},(_,i)=>({peer:`192.0.2.${i+1}`,port:50000+i,local:"203.0.113.1"}))};
-          if (cmd === "ssh_statuses") return profiles.map((profile) => ({ profileId: profile.id, connectionId: (window as any).__configurationDisconnected && profile.id===first ? null : `connection-${profile.id}-${(window as any).__connectionGeneration??1}`, status: (window as any).__configurationDisconnected && profile.id===first ? "disconnected" : "connected", error: null }));
+          if (cmd === "ssh_inspect") {
+            if ((window as any).__inspectError) throw "Fixture connection test failed";
+            return {profileId:args.profileId,challengeId:"fixture-challenge",status:"known",observed:{algorithm:"ssh-ed25519",fingerprint:"SHA256:fixture"},previous:null};
+          }
+          if (cmd === "ssh_statuses") return profiles.map((profile) => ({ profileId: profile.id, connectionId: (window as any).__configurationDisconnected && profile.id===first ? null : `connection-${profile.id}-${(window as any).__connectionGeneration??1}`, status: profile.id===first && (window as any).__connectionPresentation ? (window as any).__connectionPresentation : (window as any).__configurationDisconnected && profile.id===first ? "disconnected" : "connected", error: profile.id===first && (window as any).__connectionPresentation === "failed" ? "Fixture connection failed" : null }));
           if(cmd === "ssh_configuration_describe") {
             if((window as any).__holdConfigurationDescribe) await new Promise(resolve=>{(window as any).__releaseConfigurationDescribe=resolve;});
             return "python3 [fixed read-only configuration probe]";
@@ -5008,10 +5012,10 @@ test("all modals stay below both tab bars at different zooms", async ({page}, te
 
 test("workspace upgrade keeps secondary tabs and live terminal sessions while tools switch", async ({ page }, testInfo) => {
   const nav = page.getByRole("navigation", { name: "Fixture Alpha tools", exact: true });
-  await nav.getByRole("button", { name: "Terminal", exact: true }).click();
+  await openPageTab(page, "Terminal");
   await page.getByRole("button", { name: "New shell", exact: true }).click();
   await expect(page.getByText(/Connected · normal shell/)).toBeVisible();
-  await nav.getByRole("button", { name: "PM2", exact: true }).click();
+  await openPageTab(page, "PM2");
   const tabs = page.getByRole("tablist", { name: "Server tools", exact: true });
   await expect(tabs.getByRole("tab", { name: "Terminal", exact: true })).toBeVisible();
   await expect(tabs.getByRole("tab", { name: "PM2", exact: true })).toHaveAttribute("aria-selected", "true");
@@ -5097,12 +5101,10 @@ test("layout correction migrates stats to the app footer and keeps SSH data insi
 });
 
 test("layout correction splits PM2 and Terminal, resizes/swaps/unsplits without recreating shells", async ({ page }, testInfo) => {
-  const nav=page.getByRole("navigation",{name:"Fixture Alpha tools",exact:true});
-  await nav.getByRole("button",{name:"Terminal",exact:true}).click();
+  await openPageTab(page, "Terminal");
   await page.getByRole("button",{name:"New shell",exact:true}).click();
   await expect(page.getByText(/Connected · normal shell/)).toBeVisible();
-  await page.getByRole("button",{name:"Split tool view",exact:true}).click();
-  await page.getByRole("menuitem",{name:"Split with PM2",exact:true}).click();
+  await openPageTab(page, "PM2", true);
   const terminal=page.getByRole("region",{name:"Terminal tool view",exact:true});
   const pm2=page.getByRole("region",{name:"PM2 tool view",exact:true});
   await expect(terminal).toBeVisible();await expect(pm2).toBeVisible();
@@ -5123,4 +5125,74 @@ test("layout correction splits PM2 and Terminal, resizes/swaps/unsplits without 
   await expect(terminal).toBeVisible();await expect(pm2).toBeHidden();
   expect(await page.evaluate(()=>(window as any).__calls.filter((call:any)=>call.cmd==="ssh_terminal_open").length)).toBe(1);
   expect(await page.evaluate(()=>(window as any).__calls.filter((call:any)=>call.cmd==="ssh_terminal_close").length)).toBe(0);
+});
+
+async function openPageTab(page: any, name: string, split = false) {
+  await page.getByRole("navigation", {name:"Fixture Alpha tools",exact:true}).getByRole("button",{name,exact:true}).click({button:"right"});
+  await page.getByRole("menuitem", {name:split ? "Open in new tab with split view" : "Open in new tab",exact:true}).click();
+}
+
+test("browser tabs use explicit sidebar menus and drag to reorder without creating tabs on navigation", async ({page}, testInfo) => {
+  const tabs=page.getByRole("tablist",{name:"Server tools",exact:true});
+  await expect(tabs.getByRole("tab")).toHaveCount(0);
+  await page.getByRole("navigation",{name:"Fixture Alpha tools",exact:true}).getByRole("button",{name:"Terminal",exact:true}).click();
+  await expect(tabs.getByRole("tab")).toHaveCount(0);
+  await openPageTab(page,"PM2");await openPageTab(page,"Files");
+  await expect(tabs.getByRole("tab")).toHaveText(["PM2","Files"]);
+  const from=(await tabs.getByRole("tab",{name:"Files",exact:true}).boundingBox())!;
+  const to=(await tabs.getByRole("tab",{name:"PM2",exact:true}).boundingBox())!;
+  await page.mouse.move(from.x+from.width/2,from.y+from.height/2);await page.mouse.down();
+  await page.mouse.move(to.x+4,to.y+to.height/2,{steps:18});await page.mouse.up();
+  await expect(tabs.getByRole("tab")).toHaveText(["Files","PM2"]);
+  await page.clock.fastForward(250);await page.reload();
+  await expect(tabs.getByRole("tab")).toHaveText(["Files","PM2"]);
+  await page.getByRole("navigation",{name:"Fixture Alpha tools",exact:true}).getByRole("button",{name:"Overview",exact:true}).click();
+  await expect(tabs.getByRole("tab")).toHaveText(["Files","PM2"]);
+  await page.screenshot({path:testInfo.outputPath("explicit-tool-tabs.png")});
+});
+
+test("browser tabs Shift-select two tools for split and retain the live shell across navigation", async ({page},testInfo) => {
+  await openPageTab(page,"Terminal");await page.getByRole("button",{name:"New shell",exact:true}).click();
+  await expect(page.getByText(/Connected · normal shell/)).toBeVisible();
+  await openPageTab(page,"PM2");
+  const tabs=page.getByRole("tablist",{name:"Server tools",exact:true});
+  await tabs.getByRole("tab",{name:"Terminal",exact:true}).click();
+  await tabs.getByRole("tab",{name:"PM2",exact:true}).click({modifiers:["Shift"]});
+  await expect(tabs.getByRole("tab",{selected:true})).toHaveCount(2);
+  await page.getByRole("button",{name:"Split selected tabs",exact:true}).click();
+  await expect(page.getByRole("region",{name:"Terminal tool view",exact:true})).toBeVisible();
+  await expect(page.getByRole("region",{name:"PM2 tool view",exact:true})).toBeVisible();
+  await page.screenshot({path:testInfo.outputPath("selected-tool-split.png")});
+  await page.getByRole("navigation",{name:"Fixture Alpha tools",exact:true}).getByRole("button",{name:"Files",exact:true}).click();
+  await expect(tabs.getByRole("tab")).toHaveText(["Terminal","PM2"]);
+  await expect(page.getByRole("region",{name:"PM2 tool view",exact:true})).toBeHidden();
+  await tabs.getByRole("tab",{name:"Terminal",exact:true}).click();
+  await expect(page.getByText(/Connected · normal shell/)).toBeVisible();
+  await expect(page.getByRole("region",{name:"PM2 tool view",exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>(window as any).__calls.filter((c:any)=>c.cmd==="ssh_terminal_open").length)).toBe(1);
+  expect(await page.evaluate(()=>(window as any).__calls.filter((c:any)=>c.cmd==="ssh_terminal_close").length)).toBe(0);
+});
+
+test("browser tabs connection buttons show state and primary Connect opens only that VPS authentication", async ({page},testInfo) => {
+  await page.evaluate(()=>(window as any).__connectionPresentation="disconnected");await page.clock.fastForward(2100);
+  const primary=page.getByRole("button",{name:"Connect to Fixture Alpha",exact:true});
+  await expect(primary).toBeVisible();await expect(primary).toHaveCSS("color","rgb(240, 199, 121)");await expect(primary).toHaveAttribute("data-connection-state","disconnected");await expect(primary).toHaveClass(/connection-attention/);
+  await expect(page.getByRole("button",{name:"Connect",exact:true})).toHaveAttribute("data-connection-state","disconnected");
+  expect(await page.evaluate(()=>(window as any).__calls.filter((c:any)=>c.cmd==="ssh_inspect").length)).toBe(0);
+  await page.getByRole("tab",{name:/Fixture Beta/}).click();await primary.click();
+  const dialog=page.getByRole("dialog",{name:"Connect to Fixture Alpha",exact:true});await expect(dialog).toBeVisible();
+  expect(await page.evaluate(()=>(window as any).__calls.filter((c:any)=>c.cmd==="ssh_inspect").map((c:any)=>c.profileId))).toEqual([first]);
+  expect(await page.evaluate(()=>(window as any).__calls.filter((c:any)=>c.cmd==="ssh_connect").length)).toBe(0);
+  await page.keyboard.press("Escape");await expect(dialog).toHaveCount(0);
+  await page.evaluate(()=>(window as any).__connectionPresentation="failed");await page.clock.fastForward(2100);
+  await expect(primary).toHaveAttribute("data-connection-state","failed");await expect(primary).toHaveCSS("color","rgb(255, 153, 158)");await expect(primary).not.toHaveClass(/connection-attention/);
+  await expect(page.getByRole("button",{name:"Connect",exact:true})).toHaveAttribute("data-connection-state","failed");
+  await page.evaluate(()=>(window as any).__connectionPresentation="connected");await page.clock.fastForward(2100);
+  const connected=page.getByRole("button",{name:"Disconnect from Fixture Alpha",exact:true});await expect(connected).toHaveAttribute("data-connection-state","connected");await expect(connected).toHaveCSS("color","rgb(134, 214, 164)");
+  await connected.click();await expect(page.getByRole("dialog")).toContainText("Disconnect from Fixture Alpha?");
+  await page.getByRole("button",{name:"Stay connected",exact:true}).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.emulateMedia({reducedMotion:"reduce"});await page.evaluate(()=>(window as any).__connectionPresentation="disconnected");await page.clock.fastForward(2100);
+  expect(await primary.evaluate(el=>getComputedStyle(el).animationName)).toBe("none");
+  await page.screenshot({path:testInfo.outputPath("connection-affordances.png"),animations:"disabled"});
 });
