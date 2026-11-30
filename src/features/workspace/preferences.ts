@@ -9,6 +9,7 @@ import { type SoftwareCategory, softwareCategories } from "./software-fixtures";
 export type HelperScenario = "not-installed" | "installed" | "update";
 export interface ServerPreferences {
   tool: ToolId;
+  toolTabs?: ToolId[];
   commandExpanded: boolean;
   softwareCategory: SoftwareCategory;
   helperScenario: HelperScenario;
@@ -107,6 +108,15 @@ export function sanitizePreferences(
       const preference = result.servers[id];
       if (toolIds.some((tool) => tool === raw.tool))
         preference.tool = raw.tool as ToolId;
+      if (Array.isArray(raw.toolTabs))
+        preference.toolTabs = [
+          ...new Set(
+            raw.toolTabs.filter(
+              (id): id is ToolId =>
+                toolIds.includes(id as ToolId) && id !== "helper",
+            ),
+          ),
+        ].slice(0, toolIds.length);
       if (typeof raw.commandExpanded === "boolean")
         preference.commandExpanded = raw.commandExpanded;
       if (

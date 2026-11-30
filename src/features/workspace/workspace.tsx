@@ -759,6 +759,20 @@ function WorkspaceContent() {
                       !fleetOpen && !settingsOpen && activeServerId === id
                     }
                     selectedTool={preferences.servers[id]?.tool ?? "overview"}
+                    openTools={preferences.servers[id]?.toolTabs}
+                    onToolTabsChange={(toolTabs, tool) =>
+                      setPreferences((current) => ({
+                        ...current,
+                        servers: {
+                          ...current.servers,
+                          [id]: {
+                            ...(current.servers[id] ?? newServerPreferences()),
+                            toolTabs,
+                            tool,
+                          },
+                        },
+                      }))
+                    }
                     onSelectTool={(tool) => {
                       setSettingsOpen(false);
                       setPreferences((current) => ({
@@ -768,6 +782,14 @@ function WorkspaceContent() {
                           [id]: {
                             ...(current.servers[id] ?? newServerPreferences()),
                             tool,
+                            toolTabs: [
+                              ...new Set([
+                                ...(current.servers[id]?.toolTabs ?? [
+                                  current.servers[id]?.tool ?? "overview",
+                                ]),
+                                tool,
+                              ]),
+                            ],
                           },
                         },
                       }));

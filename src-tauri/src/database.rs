@@ -23,6 +23,17 @@ pub struct Settings {
     pub zoom_percent: u16,
     #[serde(default)]
     pub theme: Theme,
+    #[serde(default)]
+    pub stats_position: StatsPosition,
+    #[serde(default)]
+    pub stats_collapsed: bool,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum StatsPosition {
+    #[default]
+    Top,
+    Footer,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "kebab-case")]
@@ -56,6 +67,8 @@ impl Default for Settings {
             ],
             zoom_percent: 100,
             theme: Theme::default(),
+            stats_position: StatsPosition::default(),
+            stats_collapsed: false,
         }
     }
 }
@@ -1268,5 +1281,34 @@ mod setup_checkpoints_tests {
             assert!(validate_document(key, &document.to_string()).is_err());
         }
         assert!(validate_document(key, &good.replace("1000", "0")).is_err());
+    }
+}
+
+#[cfg(test)]
+mod stats_layout_tests {
+    use super::*;
+    #[test]
+    fn stats_layout_defaults_and_persists_without_resetting_old_settings() {
+        let legacy =
+            r#"{"liveStats":false,"intervalSeconds":5,"visibleStats":["cpu"],"zoomPercent":125}"#;
+        let mut settings: Settings = serde_json::from_str(legacy).unwrap();
+        assert_eq!(settings.stats_position, StatsPosition::Top);
+        assert!(!settings.stats_collapsed);
+        settings.stats_position = StatsPosition::Footer;
+        settings.stats_collapsed = true;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.sqlite3");
+        let db = LocalDatabase::open(&path).unwrap();
+        db.write("settings", &serde_json::to_string(&settings).unwrap())
+            .unwrap();
+        drop(db);
+        assert_eq!(
+            LocalDatabase::open(&path).unwrap().settings().unwrap(),
+            settings
+        );
+        assert!(serde_json::from_str::<Settings>(
+            &legacy.replace("125", "125,\"statsPosition\":\"remote-command\"")
+        )
+        .is_err());
     }
 }

@@ -124,6 +124,36 @@ export function SettingsPage() {
               </div>
             </fieldset>
           </div>
+          <fieldset className="flex flex-wrap items-center justify-between gap-3">
+            <legend className="sr-only">Stats placement</legend>
+            <span className="text-sm">Stats placement</span>
+            <div className="flex gap-1 rounded-lg border bg-muted/20 p-0.5">
+              {(["top", "footer"] as const).map((position) => (
+                <Button
+                  key={position}
+                  size="sm"
+                  variant={
+                    settings.statsPosition === position ? "secondary" : "ghost"
+                  }
+                  aria-pressed={settings.statsPosition === position}
+                  onClick={() => update({ statsPosition: position })}
+                >
+                  {position === "top" ? "Top bar" : "Footer bar"}
+                </Button>
+              ))}
+            </div>
+          </fieldset>
+          <label
+            className="flex items-center gap-2.5 text-sm"
+            htmlFor="stats-collapsed"
+          >
+            <Checkbox
+              id="stats-collapsed"
+              checked={settings.statsCollapsed}
+              onCheckedChange={(statsCollapsed) => update({ statsCollapsed })}
+            />
+            Collapse stats to an icon
+          </label>
           <fieldset>
             <legend className="mb-3 text-xs text-muted-foreground">
               Visible stats

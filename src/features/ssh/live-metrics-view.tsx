@@ -1,4 +1,5 @@
 import {
+  Activity,
   ArrowDownUp,
   Cpu,
   HardDrive,
@@ -203,7 +204,7 @@ export function LiveMetricsPanel({
 }
 export function LiveMetricsBar() {
   const live = useLiveMetrics();
-  const { settings } = useAppSettings();
+  const { settings, update } = useAppSettings();
   const log = useCommandActivity();
   const metricButtons = [
     {
@@ -252,77 +253,98 @@ export function LiveMetricsBar() {
       aria-label="Live server metrics"
       className="flex min-w-0 max-w-full flex-wrap items-center gap-1"
     >
-      <Popover>
-        {metricButtons
-          .filter((item) => settings.visibleStats.includes(item.id))
-          .map(({ label, icon: Icon, value, detail, width }) => (
-            <Tooltip
-              key={label}
-              content={`${label}: ${value}. ${detail ?? ""}. Click for details. ${live.fresh ? "" : "Last result; monitoring is paused or starting."}`}
-            >
-              <PopoverTrigger
-                render={
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    aria-label={`${label} live metrics details`}
-                    className={`h-10 ${width} shrink-0 flex-col gap-0.5 overflow-hidden px-1 text-xs tabular-nums ${live.fresh ? "" : "text-muted-foreground"}`}
-                  >
-                    {label !== "Network" && (
-                      <span className="flex items-center justify-center gap-1 text-[10px] text-muted-foreground">
-                        <Icon className="size-3!" />
-                        {label}
-                      </span>
-                    )}
-                    {label === "Network" ? (
-                      <span className="grid w-full grid-cols-2 gap-1 text-center font-medium">
-                        <span className="min-w-0">
-                          <span className="block text-[10px] font-normal text-muted-foreground">
-                            Download
+      <Tooltip
+        content={
+          settings.statsCollapsed ? "Expand live stats" : "Collapse live stats"
+        }
+      >
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label={
+            settings.statsCollapsed
+              ? "Expand live stats"
+              : "Collapse live stats"
+          }
+          aria-expanded={!settings.statsCollapsed}
+          onClick={() => update({ statsCollapsed: !settings.statsCollapsed })}
+        >
+          <Activity />
+        </Button>
+      </Tooltip>
+      {!settings.statsCollapsed && (
+        <Popover>
+          {metricButtons
+            .filter((item) => settings.visibleStats.includes(item.id))
+            .map(({ label, icon: Icon, value, detail, width }) => (
+              <Tooltip
+                key={label}
+                content={`${label}: ${value}. ${detail ?? ""}. Click for details. ${live.fresh ? "" : "Last result; monitoring is paused or starting."}`}
+              >
+                <PopoverTrigger
+                  render={
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      aria-label={`${label} live metrics details`}
+                      className={`h-10 ${width} shrink-0 flex-col gap-0.5 overflow-hidden px-1 text-xs tabular-nums ${live.fresh ? "" : "text-muted-foreground"}`}
+                    >
+                      {label !== "Network" && (
+                        <span className="flex items-center justify-center gap-1 text-[10px] text-muted-foreground">
+                          <Icon className="size-3!" />
+                          {label}
+                        </span>
+                      )}
+                      {label === "Network" ? (
+                        <span className="grid w-full grid-cols-2 gap-1 text-center font-medium">
+                          <span className="min-w-0">
+                            <span className="block text-[10px] font-normal text-muted-foreground">
+                              Download
+                            </span>
+                            <span className="block truncate">
+                              ↓ {speed(live.point?.received)}
+                            </span>
                           </span>
-                          <span className="block truncate">
-                            ↓ {speed(live.point?.received)}
+                          <span className="min-w-0">
+                            <span className="block text-[10px] font-normal text-muted-foreground">
+                              Upload
+                            </span>
+                            <span className="block truncate">
+                              ↑ {speed(live.point?.sent)}
+                            </span>
                           </span>
                         </span>
-                        <span className="min-w-0">
-                          <span className="block text-[10px] font-normal text-muted-foreground">
-                            Upload
-                          </span>
-                          <span className="block truncate">
-                            ↑ {speed(live.point?.sent)}
-                          </span>
+                      ) : (
+                        <span className="block w-full truncate text-center font-medium">
+                          {value}
                         </span>
-                      </span>
-                    ) : (
-                      <span className="block w-full truncate text-center font-medium">
-                        {value}
-                      </span>
-                    )}
-                  </Button>
-                }
-              />
-            </Tooltip>
-          ))}
-        <PopoverContent>
-          <PopoverTitle className="mb-2 text-sm font-medium">
-            Live resource usage
-          </PopoverTitle>
-          <p role="status" className="mb-3 text-xs text-muted-foreground">
-            {live.state}
-          </p>
-          {live.runId && (
-            <Button
-              className="mb-3"
-              size="xs"
-              variant="ghost"
-              onClick={() => log.reveal(live.runId ?? undefined)}
-            >
-              View sampler command
-            </Button>
-          )}
-          <LiveMetricsPanel />
-        </PopoverContent>
-      </Popover>
+                      )}
+                    </Button>
+                  }
+                />
+              </Tooltip>
+            ))}
+          <PopoverContent>
+            <PopoverTitle className="mb-2 text-sm font-medium">
+              Live resource usage
+            </PopoverTitle>
+            <p role="status" className="mb-3 text-xs text-muted-foreground">
+              {live.state}
+            </p>
+            {live.runId && (
+              <Button
+                className="mb-3"
+                size="xs"
+                variant="ghost"
+                onClick={() => log.reveal(live.runId ?? undefined)}
+              >
+                View sampler command
+              </Button>
+            )}
+            <LiveMetricsPanel />
+          </PopoverContent>
+        </Popover>
+      )}
     </section>
   );
 }

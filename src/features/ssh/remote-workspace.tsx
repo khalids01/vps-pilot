@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { SidebarTrigger } from "@/components/ui/sidebar";
+import { useAppSettings } from "@/features/settings/app-settings";
 import { SettingsPage } from "@/features/settings/settings-page";
 import {
   SidebarFooter as AppSidebarFooter,
@@ -25,6 +26,11 @@ import {
 } from "@/features/updates/sidebar-footer";
 import { UpdateSidebarNotice } from "@/features/updates/update-control";
 import type { ToolId } from "@/features/workspace/fixtures";
+import {
+  closeToolTab,
+  ToolTabs,
+  toolTabs,
+} from "@/features/workspace/tool-tabs";
 import { CommandActivityProvider } from "./command-activity";
 import { ConfigurationProvider } from "./configuration-context";
 import { LiveMetricsProvider } from "./live-metrics";
@@ -90,6 +96,8 @@ interface RemoteWorkspaceProps {
   profile: ServerProfile;
   status?: ConnectionStatus;
   selectedTool: ToolId;
+  openTools?: ToolId[];
+  onToolTabsChange?: (tools: ToolId[], selected: ToolId) => void;
   active: boolean;
   onSelectTool: (tool: ToolId) => void;
   onSettings: () => void;
@@ -125,6 +133,8 @@ function RemoteWorkspaceContent({
   profile,
   status,
   selectedTool: requestedTool,
+  openTools,
+  onToolTabsChange,
   active,
   onSelectTool,
   onSettings,
@@ -135,6 +145,7 @@ function RemoteWorkspaceContent({
   onOpenProfile,
 }: RemoteWorkspaceProps) {
   const queryClient = useQueryClient();
+  const { settings } = useAppSettings();
   const labels: Record<ToolId, string> = {
     overview: "Overview",
     "server-info": "Server Info",
@@ -155,6 +166,13 @@ function RemoteWorkspaceContent({
   };
   const selectedTool = requestedTool === "helper" ? "overview" : requestedTool;
   const tool = labels[selectedTool];
+  const tabs = toolTabs(openTools, selectedTool);
+  const [closingTool, setClosingTool] = useState<ToolId | null>(null);
+  function closeTab(id: ToolId) {
+    const next = closeToolTab(tabs, selectedTool, id);
+    onToolTabsChange?.(next.tabs, next.selected);
+    setClosingTool(null);
+  }
   const [proxyOpened, setProxyOpened] = useState(selectedTool === "proxy");
   const [pm2Opened, setPm2Opened] = useState(selectedTool === "pm2");
   const [dockerOpened, setDockerOpened] = useState(selectedTool === "docker");
@@ -235,10 +253,23 @@ function RemoteWorkspaceContent({
       className="flex min-h-0 flex-1 flex-col"
     >
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b bg-sidebar/40 px-4 py-3 sm:px-6">
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
           <SidebarTrigger aria-label="Toggle tool sidebar" />
+          <ToolTabs
+            tabs={tabs}
+            selected={selectedTool}
+            labels={labels}
+            onSelect={onSelectTool}
+            onClose={(id) => {
+              if (["terminal", "pm2", "files", "proxy", "docker"].includes(id))
+                setClosingTool(id);
+              else closeTab(id);
+            }}
+          />
         </div>
-        <LiveMetricsBar />
+        {settings.statsPosition === "top" && settings.statsCollapsed && (
+          <LiveMetricsBar />
+        )}
         <SshConnections profile={profile} status={status} active={active} />
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <details className="group relative">
@@ -312,6 +343,14 @@ function RemoteWorkspaceContent({
           )}
         </div>
       </header>
+      {settings.statsPosition === "top" && !settings.statsCollapsed && (
+        <div
+          data-stats-position="top"
+          className="shrink-0 border-b bg-sidebar/20 px-4 py-1"
+        >
+          <LiveMetricsBar />
+        </div>
+      )}
       {(error || status?.error) && (
         <p role="alert" className="border-b px-6 py-2 text-xs text-destructive">
           {error || status?.error}
@@ -514,6 +553,43 @@ function RemoteWorkspaceContent({
           </div>
         </main>
       </div>
+      {settings.statsPosition === "footer" && (
+        <section
+          aria-label="Server stats footer"
+          data-stats-position="footer"
+          className="shrink-0 border-t bg-sidebar/40 px-4 py-1"
+        >
+          <LiveMetricsBar />
+        </section>
+      )}
+      <Dialog
+        open={!!closingTool}
+        onOpenChange={(open) => {
+          if (!open) setClosingTool(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              Close {closingTool ? labels[closingTool] : "tool"} tab?
+            </DialogTitle>
+            <DialogDescription>
+              This hides the tool tab. Terminal sessions, running deployments
+              and in-memory tool state stay with this server. Reopen the tool
+              from the sidebar to return. End sessions or stop work through the
+              tool’s own controls.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setClosingTool(null)}>
+              Cancel
+            </Button>
+            <Button onClick={() => closingTool && closeTab(closingTool)}>
+              Close tool tab
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog
         open={disconnectOpen}
         onOpenChange={(open) => {
