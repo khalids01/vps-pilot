@@ -5027,7 +5027,7 @@ test("workspace upgrade keeps secondary tabs and live terminal sessions while to
   await page.screenshot({path:testInfo.outputPath("secondary-tool-tabs.png")});
 });
 
-test("workspace upgrade stats move and collapse without restarting their sampler", async ({ page }) => {
+test("workspace upgrade stats move and collapse without restarting their sampler", async ({ page }, testInfo) => {
   await expect(page.getByRole("button", { name: "CPU live metrics details", exact: true })).toBeVisible();
   const started = await page.evaluate(() => (window as any).__calls.filter((call: any) => call.cmd === "ssh_monitor_start").length);
   await page.getByRole("button", { name: "Collapse live stats", exact: true }).click();
@@ -5042,6 +5042,7 @@ test("workspace upgrade stats move and collapse without restarting their sampler
   expect(await page.evaluate(() => (window as any).__calls.filter((call: any) => call.cmd === "ssh_monitor_start").length)).toBe(started);
   await page.reload();
   await expect(page.getByRole("region",{name:"Server stats footer",exact:true})).toBeVisible();
+  await page.screenshot({path:testInfo.outputPath("footer-live-stats.png")});
 });
 
 test("workspace upgrade icon labels and split dividers stay beneath modals", async ({ page }, testInfo) => {

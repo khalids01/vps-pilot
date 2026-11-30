@@ -8,6 +8,7 @@ import {
 import {
   createContext,
   type ReactNode,
+  type Ref,
   useCallback,
   useContext,
   useEffect,
@@ -73,10 +74,12 @@ export function useCommandActivity() {
 export function CommandActivityProvider({
   serverId,
   serverName,
+  footerRef,
   children,
 }: {
   serverId: string;
   serverName: string;
+  footerRef?: Ref<HTMLDivElement>;
   children: ReactNode;
 }) {
   const [entries, setEntries] = useState<CommandEntry[]>([]);
@@ -281,6 +284,7 @@ export function CommandActivityProvider({
                   : "No commands yet"}
             </span>
           </div>
+          <div ref={footerRef} className="contents" />
           <Button
             size="xs"
             variant="ghost"

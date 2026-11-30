@@ -17,6 +17,7 @@ import {
   Workflow,
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { useAppSettings } from "@/features/settings/app-settings";
 import { SettingsPage } from "@/features/settings/settings-page";
@@ -108,11 +109,13 @@ interface RemoteWorkspaceProps {
   onOpenProfile?: (profileId: string) => void;
 }
 export function RemoteWorkspace(props: RemoteWorkspaceProps) {
+  const [footerHost, setFooterHost] = useState<HTMLDivElement | null>(null);
   return (
     <CommandActivityProvider
       key={props.profile.revision}
       serverId={props.profile.id}
       serverName={props.profile.name}
+      footerRef={setFooterHost}
     >
       <LiveMetricsProvider
         profile={props.profile}
@@ -123,7 +126,7 @@ export function RemoteWorkspace(props: RemoteWorkspaceProps) {
           connected={props.status?.status === "connected"}
           connectionId={props.status?.connectionId}
         >
-          <RemoteWorkspaceContent {...props} />
+          <RemoteWorkspaceContent {...props} footerHost={footerHost} />
         </ConfigurationProvider>
       </LiveMetricsProvider>
     </CommandActivityProvider>
@@ -143,7 +146,8 @@ function RemoteWorkspaceContent({
   onSidebarCollapsedChange,
   onEditConnection,
   onOpenProfile,
-}: RemoteWorkspaceProps) {
+  footerHost,
+}: RemoteWorkspaceProps & { footerHost: HTMLElement | null }) {
   const queryClient = useQueryClient();
   const { settings } = useAppSettings();
   const labels: Record<ToolId, string> = {
@@ -553,15 +557,18 @@ function RemoteWorkspaceContent({
           </div>
         </main>
       </div>
-      {settings.statsPosition === "footer" && (
-        <section
-          aria-label="Server stats footer"
-          data-stats-position="footer"
-          className="shrink-0 border-t bg-sidebar/40 px-4 py-1"
-        >
-          <LiveMetricsBar />
-        </section>
-      )}
+      {settings.statsPosition === "footer" &&
+        footerHost &&
+        createPortal(
+          <section
+            aria-label="Server stats footer"
+            data-stats-position="footer"
+            className="min-w-0 max-w-full"
+          >
+            <LiveMetricsBar />
+          </section>,
+          footerHost,
+        )}
       <Dialog
         open={!!closingTool}
         onOpenChange={(open) => {
