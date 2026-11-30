@@ -32,6 +32,7 @@ export interface AppSettings {
   theme: ThemeId;
   statsPosition: "top" | "footer";
   statsCollapsed: boolean;
+  statsLayoutVersion: number;
 }
 export const defaultSettings: AppSettings = {
   liveStats: true,
@@ -39,7 +40,8 @@ export const defaultSettings: AppSettings = {
   visibleStats: [...statIds],
   zoomPercent: 100,
   theme: defaultTheme,
-  statsPosition: "top",
+  statsPosition: "footer",
+  statsLayoutVersion: 2,
   statsCollapsed: false,
 };
 interface ContextValue {
@@ -86,9 +88,10 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
             ...defaultSettings,
             ...data.settings,
             statsPosition:
-              data.settings.statsPosition === "footer"
-                ? ("footer" as const)
-                : ("top" as const),
+              data.settings.statsLayoutVersion === 2 &&
+              data.settings.statsPosition === "top"
+                ? ("top" as const)
+                : ("footer" as const),
             statsCollapsed: data.settings.statsCollapsed === true,
             theme: isThemeId(data.settings.theme)
               ? data.settings.theme
@@ -104,9 +107,10 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
             const loaded = {
               ...defaultSettings,
               statsPosition:
-                saved?.statsPosition === "footer"
-                  ? ("footer" as const)
-                  : ("top" as const),
+                saved?.statsLayoutVersion === 2 &&
+                saved?.statsPosition === "top"
+                  ? ("top" as const)
+                  : ("footer" as const),
               statsCollapsed: saved?.statsCollapsed === true,
               theme: isThemeId(saved?.theme) ? saved.theme : defaultTheme,
             };

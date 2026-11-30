@@ -1070,9 +1070,9 @@ test("production UI exposes read-only service operations", async ({ page }) => {
 test("structured overview keeps raw output in the bottom drawer and connection details collapsed", async ({ page }, testInfo) => {
   const workspace = page.getByRole("tabpanel");
   await expect(workspace.getByText("SSH agent / default keys", { exact: true })).toBeHidden();
-  await workspace.getByText("Connection details", { exact: true }).click();
+  await workspace.locator('summary[aria-label="Connection details"]').click();
   await expect(workspace.getByText("SSH agent / default keys", { exact: true })).toBeVisible();
-  await workspace.getByText("Connection details", { exact: true }).click();
+  await workspace.locator('summary[aria-label="Connection details"]').click();
   await page.getByRole("button", { name: "Inspect", exact: true }).click();
   await expect(page.getByRole("meter", { name: "Memory", exact: true })).toHaveAttribute("value", "50");
   await expect(page.getByRole("region", { name: "Filesystems", exact: true })).toContainText("40 GiB");
@@ -1299,7 +1299,7 @@ test("command console resizing starts from visible height while window shrink ke
 test("compact resource badges show themed tooltips and cached floating details", async ({page}, testInfo) => {
   const bar = page.getByRole("region", {name: "Live server metrics"});
   const header = page.getByRole("tabpanel").getByRole("banner");
-  await expect(header.getByRole("region", {name: "Live server metrics"})).toBeVisible();
+  await expect(page.getByRole("region", {name: "Server stats footer",exact:true}).getByRole("region", {name: "Live server metrics"})).toBeVisible();
   await expect(header).not.toContainText("tester@alpha.invalid:22");
   const name = page.getByRole("tab",{name:/Fixture Alpha/}).getByText("Fixture Alpha",{exact:true});
   await name.hover();
@@ -4915,8 +4915,8 @@ test("PM2 project command does not implicitly restart and SSH count opens detail
  expect(await page.evaluate(()=>(window as any).__pm2Applied[0].restart)).toBe(false);
  await expect(dialog).toHaveCount(0);
  await expect(manager.getByRole("region",{name:"Command runs"}).getByRole("tab")).toHaveCount(1);
- await page.getByText("SSH · 3",{exact:true}).filter({visible:true}).click();await expect(page.getByText("192.0.2.1:50000",{exact:true}).filter({visible:true})).toBeVisible();
- await expect(page.getByText("Fixture Alpha · Incoming SSH",{exact:true})).toBeVisible();
+ await page.locator('summary[aria-label="Connection details"]').filter({visible:true}).click();await expect(page.getByText("192.0.2.1:50000",{exact:true}).filter({visible:true})).toBeVisible();
+ await expect(page.getByRole("region",{name:"SSH connections",exact:true})).toContainText("SSH connections · 3");
 });
 
 
@@ -4972,7 +4972,7 @@ test("Manage env blocks duplicate names and clears on app hiding",async({page})=
 });
 
 
-test("all modals stay below the VPS tab bar at different zooms", async ({page}, testInfo) => {
+test("all modals stay below both tab bars at different zooms", async ({page}, testInfo) => {
   await page.getByRole("navigation", {name:"Fixture Alpha tools"}).getByRole("button", {name:"PM2",exact:true}).click();
   const manager=page.getByRole("region",{name:"PM2",exact:true});
   await manager.getByRole("button",{name:"Actions for web",exact:true}).click();
@@ -4982,11 +4982,11 @@ test("all modals stay below the VPS tab bar at different zooms", async ({page}, 
   for(const zoom of [1, .8, 1.5]) {
     await page.evaluate(zoom=>{document.documentElement.style.zoom=String(zoom);},zoom);
     await expect.poll(async()=>{
-      const bar=await page.locator('[data-slot="vps-tab-bar"]').boundingBox();
+      const bar=await page.locator('[data-secondary-tabbar]').filter({visible:true}).boundingBox();
       const backdrop=await page.locator('[data-slot="dialog-overlay"]').last().boundingBox();
       return bar&&backdrop?Math.abs(backdrop.y-bar.y-bar.height):999;
     }).toBeLessThan(2);
-    const bar=(await page.locator('[data-slot="vps-tab-bar"]').boundingBox())!;
+    const bar=(await page.locator('[data-secondary-tabbar]').filter({visible:true}).boundingBox())!;
     const box=(await dialog.boundingBox())!;
     expect(box.y).toBeGreaterThanOrEqual(bar.y+bar.height);
     expect(box.y+box.height).toBeLessThanOrEqual(901);
@@ -5000,7 +5000,7 @@ test("all modals stay below the VPS tab bar at different zooms", async ({page}, 
   await dialog.getByRole("button",{name:"Done",exact:true}).click();
   await page.getByRole("button",{name:"Open command palette",exact:true}).click();
   const palette=page.getByRole("dialog",{name:"Go to…",exact:true});await expect(palette).toBeVisible();
-  const bar=(await page.locator('[data-slot="vps-tab-bar"]').boundingBox())!;
+  const bar=(await page.locator('[data-secondary-tabbar]').filter({visible:true}).boundingBox())!;
   expect((await page.locator('[data-slot="dialog-overlay"]').last().boundingBox())!.y).toBeCloseTo(bar.y+bar.height,0);
   await page.keyboard.press("Escape");await expect(palette).toHaveCount(0);
 });
@@ -5074,4 +5074,53 @@ test("workspace upgrade manually locates a nonstandard proxy without enabling mu
   const card=proxy.locator("article").filter({hasText:"caddy.service"});
   await expect(card.getByRole("button",{name:"Reload",exact:true})).toBeDisabled();
   expect(await page.evaluate(() => (window as any).__proxyExecuted.some((operation:string)=>["save","reload","restart","restore"].includes(operation)))).toBe(false);
+});
+
+
+test("layout correction migrates stats to the app footer and keeps SSH data inside Info", async ({ page }, testInfo) => {
+  await expect(page.getByRole("region",{name:"Server stats footer",exact:true})).toBeVisible();
+  await expect(page.locator('[data-stats-position="top"]')).toHaveCount(0);
+  await expect(page.getByText("SSH · 3",{exact:true})).toHaveCount(0);
+  expect(await page.evaluate(()=>(window as any).__calls.filter((call:any)=>call.cmd==="ssh_incoming_connections").length)).toBe(0);
+  await page.locator('summary[aria-label="Connection details"]').filter({visible:true}).click();
+  const info=page.getByRole("region",{name:"SSH connections",exact:true});
+  await expect(info).toContainText("SSH connections · 3");
+  await expect(info).not.toContainText("Includes other users");
+  await expect(info).not.toContainText("Snapshot");
+  await page.locator('summary[aria-label="Connection details"]').filter({visible:true}).click();
+  await page.getByRole("button",{name:"Disconnect",exact:true}).click();
+  const modal=page.getByRole("dialog");await expect(modal).toBeVisible();
+  const header=await page.locator('[data-secondary-tabbar]').filter({visible:true}).boundingBox();
+  const backdrop=await page.locator('[data-slot="dialog-overlay"]').boundingBox();
+  expect(backdrop!.y).toBeGreaterThanOrEqual(header!.y+header!.height-1);
+  await page.screenshot({path:testInfo.outputPath("clear-secondary-tabs.png")});
+});
+
+test("layout correction splits PM2 and Terminal, resizes/swaps/unsplits without recreating shells", async ({ page }, testInfo) => {
+  const nav=page.getByRole("navigation",{name:"Fixture Alpha tools",exact:true});
+  await nav.getByRole("button",{name:"Terminal",exact:true}).click();
+  await page.getByRole("button",{name:"New shell",exact:true}).click();
+  await expect(page.getByText(/Connected · normal shell/)).toBeVisible();
+  await page.getByRole("button",{name:"Split tool view",exact:true}).click();
+  await page.getByRole("menuitem",{name:"Split with PM2",exact:true}).click();
+  const terminal=page.getByRole("region",{name:"Terminal tool view",exact:true});
+  const pm2=page.getByRole("region",{name:"PM2 tool view",exact:true});
+  await expect(terminal).toBeVisible();await expect(pm2).toBeVisible();
+  expect((await terminal.boundingBox())!.x).toBeLessThan((await pm2.boundingBox())!.x);
+  const divider=page.getByRole("separator",{name:"Resize split tools",exact:true});
+  await divider.focus();await divider.press("ArrowRight");await expect(divider).toHaveAttribute("aria-valuenow","55");
+  await page.getByRole("button",{name:"Swap split views",exact:true}).click();
+  expect((await terminal.boundingBox())!.x).toBeGreaterThan((await pm2.boundingBox())!.x);
+  await page.screenshot({path:testInfo.outputPath("split-secondary-tools.png")});
+  await page.clock.fastForward(250);
+  const stored=await page.evaluate((id)=>JSON.parse(JSON.parse(localStorage.getItem("__fixture_documents")??"{}")["vps-pilot:sample-workspace:v1"]).servers[`remote:${id}`], first);
+  expect(stored.splitTools).toEqual(["pm2","terminal"]);expect(stored.splitRatio).toBe(55);
+  await page.getByRole("tab",{name:/Fixture Beta/}).click();
+  await expect(divider).toBeHidden();
+  await page.getByRole("tab",{name:/Fixture Alpha/}).click();
+  await expect(terminal).toBeVisible();await expect(pm2).toBeVisible();
+  await page.getByRole("button",{name:"Unsplit tools",exact:true}).click();
+  await expect(terminal).toBeVisible();await expect(pm2).toBeHidden();
+  expect(await page.evaluate(()=>(window as any).__calls.filter((call:any)=>call.cmd==="ssh_terminal_open").length)).toBe(1);
+  expect(await page.evaluate(()=>(window as any).__calls.filter((call:any)=>call.cmd==="ssh_terminal_close").length)).toBe(0);
 });

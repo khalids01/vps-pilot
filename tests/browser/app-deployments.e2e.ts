@@ -39,6 +39,7 @@ test.beforeEach(async ({ page }) => {
             return { message: "Process verified." };
           }
         }
+        if (cmd === "ssh_files_list") return {path:args.path === "." ? "/home/deployer" : args.path,parent:"/",entries:[{name:args.path === "/var" ? "www" : "apps",path:args.path === "/var" ? "/var/www" : (args.path === "." ? "/home/deployer/apps" : args.path+"/apps"),kind:"directory",protected:false}],truncated:false};
         if (cmd === "ssh_project_env_read" || cmd === "ssh_file_read") return { path: args.path, content: args.path.endsWith(".example") ? "TOKEN=fixture-env-value\n" : w.__envValue ?? "", revision: w.__envValue ? "saved" : "missing", size: 0, permissions: 33152 };
         if (cmd === "ssh_project_env_review") { w.__envDraft = args.content; w.__envPath = args.path; return { token: "env-token", path: args.path, bytes: args.content.length, backupPath: null }; }
         if (cmd === "ssh_file_commit") { w.__envValue = w.__envDraft; return { path: w.__envPath, revision: "saved", backupPath: null }; }
@@ -246,4 +247,28 @@ test("workflow setup accepts actual environment values before cloning and saves 
   await dialog.getByRole("button", { name: "Save workflow", exact: true }).click();
   expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain("entered-value");
   expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain("postgres://fixture");
+});
+
+
+test("deployment correction suggests parent paths, previews the destination and marks required fields", async ({ page }, testInfo) => {
+  await page.goto("/");
+  await page.getByRole("button",{name:"PM2",exact:true}).click();
+  await page.getByRole("button",{name:"Deploy new app",exact:true}).click();
+  const dialog=page.getByRole("dialog");
+  await expect(dialog.getByLabel("GitHub repository",{exact:true})).toHaveAttribute("required","");
+  await expect(dialog.getByLabel("PM2 process name",{exact:true})).toHaveAttribute("required","");
+  await expect(dialog.getByLabel("Parent directory",{exact:true})).toHaveAttribute("required","");
+  await expect(dialog.getByLabel("Branch (optional)",{exact:true})).not.toHaveAttribute("required");
+  await dialog.getByLabel("GitHub repository",{exact:true}).fill("https://github.com/example/web");
+  await dialog.getByLabel("Parent directory",{exact:true}).fill("/var/w");
+  await dialog.getByRole("group",{name:"Parent directory suggestions",exact:true}).getByRole("button",{name:"/var/www",exact:true}).click();
+  await expect(dialog).toContainText("Clone destination: /var/www/web");
+  await dialog.getByLabel("Folder name (optional)",{exact:true}).fill("api");
+  await dialog.getByLabel("Parent directory",{exact:true}).fill("/var/www/new/apps");
+  await expect(dialog).toContainText("Clone destination: /var/www/new/apps/api");
+  await expect(dialog).toContainText("Missing parent folders are created");
+  await page.screenshot({path:testInfo.outputPath("deployment-destination.png")});
+  await dialog.getByRole("button",{name:"2. Setup",exact:true}).click();
+  await expect(dialog.getByLabel("App port",{exact:true})).toHaveAttribute("required","");
+  await expect(dialog.getByLabel("PM2 launch command",{exact:true})).toHaveAttribute("required","");
 });

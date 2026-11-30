@@ -771,6 +771,21 @@ function WorkspaceContent() {
                     }
                     selectedTool={preferences.servers[id]?.tool ?? "overview"}
                     openTools={preferences.servers[id]?.toolTabs}
+                    splitTools={preferences.servers[id]?.splitTools}
+                    splitRatio={preferences.servers[id]?.splitRatio}
+                    onSplitChange={(splitTools, splitRatio) =>
+                      setPreferences((current) => ({
+                        ...current,
+                        servers: {
+                          ...current.servers,
+                          [id]: {
+                            ...(current.servers[id] ?? newServerPreferences()),
+                            splitTools: splitTools ?? undefined,
+                            splitRatio,
+                          },
+                        },
+                      }))
+                    }
                     onToolTabsChange={(toolTabs, tool) =>
                       setPreferences((current) => ({
                         ...current,

@@ -28,6 +28,14 @@ import {
 import { filesApi, type RemoteDirectory } from "./files-api";
 import { ProjectEnv } from "./project-env";
 
+function RequiredMark() {
+  return (
+    <span aria-hidden="true" className="text-destructive">
+      *
+    </span>
+  );
+}
+
 const stages = ["Repository", "Setup", "Review"];
 const installs: Record<string, string> = {
   npm: "npm ci",
@@ -52,6 +60,10 @@ export function AppDeploymentForm({
   const [cloneParent, setCloneParent] = useState(
     initial.folder.slice(0, initial.folder.lastIndexOf("/")),
   );
+  const [pathEditing, setPathEditing] = useState(false);
+  const [pathSuggestions, setPathSuggestions] = useState<string[]>([]);
+  const [pathLoading, setPathLoading] = useState(false);
+  const pathRequest = useRef(0);
   const [cloneName, setCloneName] = useState(() => {
     const name = initial.folder.split("/").pop() ?? "";
     return name === githubRepository(initial.repository)?.split("/")[1]
@@ -101,6 +113,51 @@ export function AppDeploymentForm({
     if (envDirty && !app.envFile)
       setApp((old) => ({ ...old, envFile: ".env" }));
   }, [envDirty, app.envFile]);
+  useEffect(() => {
+    if (!pathEditing) return;
+    const request = ++pathRequest.current;
+    const timer = window.setTimeout(async () => {
+      setPathLoading(true);
+      try {
+        const typed = cloneParent.trim();
+        const slash = typed.lastIndexOf("/");
+        const parent = !typed
+          ? "."
+          : typed.endsWith("/")
+            ? typed.replace(/\/+$/, "") || "/"
+            : typed.slice(0, slash) || "/";
+        const prefix = typed.endsWith("/") ? "" : typed.slice(slash + 1);
+        const result = await filesApi.list(profile.id, parent);
+        if (!alive.current || request !== pathRequest.current) return;
+        const suggestions = result.entries
+          .filter(
+            (item) =>
+              item.kind === "directory" &&
+              !item.protected &&
+              item.name.toLowerCase().startsWith(prefix.toLowerCase()),
+          )
+          .slice(0, 6)
+          .map((item) => item.path);
+        if (!typed)
+          suggestions.unshift(
+            `${result.path.replace(/\/$/, "")}/apps`,
+            "/var/www/apps",
+            "/srv/apps",
+          );
+        setPathSuggestions([...new Set(suggestions)].slice(0, 6));
+      } catch {
+        if (alive.current && request === pathRequest.current)
+          setPathSuggestions([]);
+      } finally {
+        if (alive.current && request === pathRequest.current)
+          setPathLoading(false);
+      }
+    }, 300);
+    return () => {
+      window.clearTimeout(timer);
+      pathRequest.current += 1;
+    };
+  }, [cloneParent, pathEditing, profile.id]);
   function change<K extends keyof NewApp>(key: K, value: NewApp[K]) {
     setApp((old) => ({ ...old, [key]: value }));
     setError("");
@@ -197,8 +254,18 @@ export function AppDeploymentForm({
   ) {
     return (
       <label className="grid gap-2 text-sm" htmlFor={`${id}-${key}`}>
-        {label}
+        <span>
+          {label}
+          {(key === "name" || key === "launch") && (
+            <>
+              {" "}
+              <RequiredMark />
+            </>
+          )}
+        </span>
         <Input
+          aria-label={label}
+          required={key === "name" || key === "launch"}
           id={`${id}-${key}`}
           value={app[key]}
           placeholder={placeholder}
@@ -258,8 +325,12 @@ export function AppDeploymentForm({
         {stage === 0 && (
           <div className="space-y-5">
             <label className="grid gap-2 text-sm" htmlFor={`${id}-repo`}>
-              GitHub repository
+              <span>
+                GitHub repository <RequiredMark />
+              </span>
               <Input
+                required
+                aria-label="GitHub repository"
                 id={`${id}-repo`}
                 placeholder="https://github.com/owner/repo"
                 value={app.repository}
@@ -280,14 +351,22 @@ export function AppDeploymentForm({
               {field("Branch (optional)", "branch", "Repository default")}
             </div>
             <div className="grid gap-2 text-sm">
-              <label htmlFor={`${id}-folder`}>Parent directory</label>
+              <label htmlFor={`${id}-folder`}>
+                Parent directory <RequiredMark />
+              </label>
               <div className="flex gap-2">
                 <Input
+                  aria-label="Parent directory"
                   id={`${id}-folder`}
-                  placeholder="/home/deploy/apps"
+                  placeholder="Choose a parent folder"
+                  required
+                  autoComplete="off"
+                  onFocus={() => setPathEditing(true)}
                   value={cloneParent}
                   disabled={busy}
                   onChange={(e) => {
+                    setPathSuggestions([]);
+                    setPathLoading(false);
                     setCloneParent(e.target.value);
                     change("folder", destination(e.target.value, cloneName));
                   }}
@@ -300,6 +379,33 @@ export function AppDeploymentForm({
                   Browse
                 </Button>
               </div>
+              {pathEditing && (
+                <fieldset
+                  className="flex flex-wrap gap-1"
+                  aria-label="Parent directory suggestions"
+                >
+                  {pathSuggestions.map((path) => (
+                    <Button
+                      key={path}
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => {
+                        setCloneParent(path);
+                        change("folder", destination(path, cloneName));
+                        setPathEditing(false);
+                      }}
+                    >
+                      {path}
+                    </Button>
+                  ))}
+                  {pathLoading && (
+                    <span className="text-xs text-muted-foreground">
+                      Finding folders…
+                    </span>
+                  )}
+                </fieldset>
+              )}
               <label htmlFor={`${id}-clone-name`} className="mt-2">
                 Folder name (optional)
               </label>
@@ -322,10 +428,14 @@ export function AppDeploymentForm({
               />
               <p className="break-all text-xs text-muted-foreground">
                 {app.folder
-                  ? `Destination: ${app.folder}`
+                  ? `Clone destination: ${app.folder}`
                   : "Uses the repository name unless you enter a folder name."}
               </p>
             </div>
+            <p className="text-xs text-muted-foreground">
+              Missing parent folders are created during repository preparation.
+              Existing folders and files are preserved.
+            </p>
             {directory && (
               <div className="space-y-2 rounded-lg border p-3">
                 <div className="flex flex-wrap items-center gap-2">
@@ -561,10 +671,11 @@ export function AppDeploymentForm({
             </div>
             {app.commands.map((command, index) => (
               <div key={commandIds[index]} className="flex items-center gap-1">
-                <span className="w-5 shrink-0 text-xs text-muted-foreground">
-                  {index + 1}
+                <span className="w-7 shrink-0 text-xs text-muted-foreground">
+                  {index + 1} <RequiredMark />
                 </span>
                 <Input
+                  required
                   aria-label={`Deployment command ${index + 1}`}
                   value={command}
                   disabled={busy}
@@ -653,8 +764,12 @@ export function AppDeploymentForm({
           {field("PM2 launch command", "launch", "npm run start")}
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="grid gap-2 text-sm" htmlFor={`${id}-port`}>
-              App port
+              <span>
+                App port <RequiredMark />
+              </span>
               <Input
+                required
+                aria-label="App port"
                 id={`${id}-port`}
                 type="number"
                 min={1024}

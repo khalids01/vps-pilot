@@ -74,6 +74,37 @@ class DeploymentTests(unittest.TestCase):
         with self.assertRaises((a.Refused, FileNotFoundError)): a.clone(self.config, existing, 'example/repository', self.env)
         self.assertEqual((existing/'data').read_text(), 'keep')
 
+    def test_missing_parent_is_created_only_when_cloning(self):
+        source=self.home/'source';source.mkdir()
+        subprocess.run(['git','init','-q',str(source)],check=True)
+        (source/'index.js').write_text('fixture')
+        subprocess.run(['git','-C',str(source),'add','.'],check=True)
+        subprocess.run(['git','-C',str(source),'-c','user.name=Fixture','-c','user.email=fixture@example.test','commit','-qm','fixture'],check=True)
+        config={**self.config,'folder':str(self.home/'apps'/'nested'/'app')}
+        folder=a.destination(config,self.home)
+        self.assertFalse(folder.parent.exists())
+        original=a.checked
+        def local_git(args,**kwargs):
+            if 'clone' in args:args=[str(source) if arg==config['repository'] else arg for arg in args]
+            return original(args,**kwargs)
+        mode=self.home.stat().st_mode
+        with patch.object(a,'checked',local_git),patch.object(a,'emit'):
+            a.clone(config,folder,'example/repository',self.env)
+        self.assertTrue((folder/'index.js').is_file())
+        self.assertEqual(self.home.stat().st_mode,mode)
+        self.assertEqual((self.home/'apps').stat().st_mode&0o007,0)
+        (folder/'keep').write_text('existing')
+        self.assertEqual((folder/'keep').read_text(),'existing')
+
+    def test_parent_creation_rejects_symlinks_protected_paths_and_deep_trees(self):
+        outside=self.home/'outside';outside.mkdir()
+        (self.home/'link').symlink_to(outside)
+        for target in [self.home/'link'/'new'/'app',pathlib.Path('/etc/vps-pilot-must-not-create/app'),self.home.joinpath(*(['new']*13),'app')]:
+            config={**self.config,'folder':str(target)}
+            with patch.object(a.os,'mkdir') as mkdir,self.assertRaises(a.Refused):a.create_clone_parent(config,target,self.env)
+            mkdir.assert_not_called()
+        self.assertFalse((outside/'new').exists())
+
     def test_example_discovery_excludes_links_and_vendor(self):
         (self.home/'node_modules').mkdir(); (self.home/'node_modules/.env.example').write_text('secret')
         (self.home/'.env.example').write_text('example')

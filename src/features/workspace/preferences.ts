@@ -10,6 +10,8 @@ export type HelperScenario = "not-installed" | "installed" | "update";
 export interface ServerPreferences {
   tool: ToolId;
   toolTabs?: ToolId[];
+  splitTools?: [ToolId, ToolId];
+  splitRatio?: number;
   commandExpanded: boolean;
   softwareCategory: SoftwareCategory;
   helperScenario: HelperScenario;
@@ -117,6 +119,22 @@ export function sanitizePreferences(
             ),
           ),
         ].slice(0, toolIds.length);
+      if (
+        Array.isArray(raw.splitTools) &&
+        raw.splitTools.length === 2 &&
+        raw.splitTools[0] !== raw.splitTools[1] &&
+        raw.splitTools.every(
+          (id) => toolIds.includes(id as ToolId) && id !== "helper",
+        )
+      )
+        preference.splitTools = raw.splitTools as [ToolId, ToolId];
+      if (
+        typeof raw.splitRatio === "number" &&
+        Number.isFinite(raw.splitRatio) &&
+        raw.splitRatio >= 25 &&
+        raw.splitRatio <= 75
+      )
+        preference.splitRatio = raw.splitRatio;
       if (typeof raw.commandExpanded === "boolean")
         preference.commandExpanded = raw.commandExpanded;
       if (

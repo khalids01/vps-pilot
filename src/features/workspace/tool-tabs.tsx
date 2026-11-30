@@ -1,5 +1,11 @@
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuTrigger,
+  MenuItem,
+} from "@/components/ui/menu";
 import { Tooltip } from "@/components/ui/tooltip";
 import { type ToolId, toolIds } from "./fixtures";
 
@@ -33,12 +39,14 @@ export function ToolTabs({
   labels,
   onSelect,
   onClose,
+  onSplit,
 }: {
   tabs: ToolId[];
   selected: ToolId;
   labels: Record<ToolId, string>;
   onSelect: (tool: ToolId) => void;
   onClose: (tool: ToolId) => void;
+  onSplit?: (tool: ToolId) => void;
 }) {
   return (
     <div
@@ -70,33 +78,44 @@ export function ToolTabs({
       }}
     >
       {tabs.map((id) => (
-        <div
-          key={id}
-          className={`flex shrink-0 items-center rounded-md ${id === selected ? "bg-accent text-primary" : "text-muted-foreground"}`}
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={id === selected}
-            tabIndex={id === selected ? 0 : -1}
-            onClick={() => onSelect(id)}
-            className="rounded-md px-3 py-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        <ContextMenu key={id}>
+          <ContextMenuTrigger
+            render={<div />}
+            className={`flex shrink-0 items-center rounded-md ${id === selected ? "bg-accent text-primary" : "text-muted-foreground"}`}
           >
-            {labels[id]}
-          </button>
-          {tabs.length > 1 && (
-            <Tooltip content={`Close ${labels[id]} tab`}>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={`Close ${labels[id]} tool tab`}
-                onClick={() => onClose(id)}
-              >
-                <X className="size-3" />
-              </Button>
-            </Tooltip>
-          )}
-        </div>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={id === selected}
+              tabIndex={id === selected ? 0 : -1}
+              onClick={() => onSelect(id)}
+              className="rounded-md px-3 py-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {labels[id]}
+            </button>
+            {tabs.length > 1 && (
+              <Tooltip content={`Close ${labels[id]} tab`}>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={`Close ${labels[id]} tool tab`}
+                  onClick={() => onClose(id)}
+                >
+                  <X className="size-3" />
+                </Button>
+              </Tooltip>
+            )}
+          </ContextMenuTrigger>
+          <ContextMenuContent>
+            <MenuItem
+              disabled={id === selected || !onSplit}
+              onClick={() => onSplit?.(id)}
+            >
+              Open in split view
+            </MenuItem>
+            <MenuItem onClick={() => onClose(id)}>Close tool tab</MenuItem>
+          </ContextMenuContent>
+        </ContextMenu>
       ))}
     </div>
   );

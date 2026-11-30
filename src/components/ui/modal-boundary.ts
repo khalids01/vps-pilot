@@ -1,17 +1,26 @@
 import { useLayoutEffect, useState } from "react";
 
+let secondaryOwner: symbol | null = null;
+
 // Portalled dialogs share the actual tab-bar boundary, including zoom and notices.
-export function useModalBoundary() {
-  const [bar, setBar] = useState<HTMLDivElement | null>(null);
+export function useModalBoundary(
+  kind: "primary" | "secondary" = "primary",
+  active = true,
+) {
+  const [bar, setBar] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    if (!bar) return;
+    if (!bar || !active) return;
     const root = document.documentElement;
+    const property =
+      kind === "primary" ? "--vps-tabs-bottom" : "--vps-secondary-tabs-bottom";
+    const owner = Symbol();
+    if (kind === "secondary") secondaryOwner = owner;
     function measure() {
       if (!bar) return;
       const zoom = Number.parseFloat(getComputedStyle(root).zoom) || 1;
       const value = `${Math.max(0, bar.getBoundingClientRect().bottom / zoom)}px`;
-      if (root.style.getPropertyValue("--vps-tabs-bottom") !== value)
-        root.style.setProperty("--vps-tabs-bottom", value);
+      if (root.style.getPropertyValue(property) !== value)
+        root.style.setProperty(property, value);
     }
     measure();
     const observer = new ResizeObserver(measure);
@@ -27,8 +36,11 @@ export function useModalBoundary() {
       observer.disconnect();
       styleObserver.disconnect();
       window.removeEventListener("resize", measure);
-      root.style.removeProperty("--vps-tabs-bottom");
+      if (kind === "primary" || secondaryOwner === owner) {
+        root.style.removeProperty(property);
+        if (kind === "secondary") secondaryOwner = null;
+      }
     };
-  }, [bar]);
+  }, [bar, kind, active]);
   return setBar;
 }

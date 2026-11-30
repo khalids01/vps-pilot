@@ -305,13 +305,54 @@ def test_repository_access(config, owner_repo, env):
 
 
 def destination(config, home):
-    folder = no_links(config['folder'], missing=True)
+    folder = pathlib.Path(config['folder'])
+    require(folder.is_absolute() and '..' not in folder.parts, 'Choose an absolute application path without parent traversal.')
     protected = ('/etc', '/usr', '/bin', '/sbin', '/lib', '/lib64', '/proc', '/sys', '/dev', '/run', '/boot', '/root', '/var/lib', '/var/log')
     require(not any(str(folder) == p or str(folder).startswith(p + '/') for p in protected) or folder.is_relative_to(home) and home == pathlib.Path('/root'), 'Choose an application directory, not a system path.')
     require(str(folder).startswith(('/home/', '/srv/', '/opt/', '/var/www/', str(home) + '/')) and folder != home and folder.parent != pathlib.Path('/'), 'Choose an application directory under your home, /srv, /opt or /var/www.')
     require(not any(p in ('.ssh', '.gnupg', '.pm2', '.vps-pilot-deploy', '.config', '.local') or p.startswith('.vps-pilot') for p in folder.parts), 'Protected destination directory.')
-    require(os.access(folder.parent, os.W_OK), 'The parent directory must be writable by the connected account.')
+    missing = 0
+    ancestor = pathlib.Path('/')
+    for part in [*reversed(folder.parents), folder]:
+        try:
+            info = part.lstat()
+            require(stat.S_ISDIR(info.st_mode) and not stat.S_ISLNK(info.st_mode), 'Application paths must use real directories without symlinks.')
+            ancestor = part
+        except FileNotFoundError:
+            missing += 1
+    require(missing <= 12, 'Choose an application path with at most 12 missing directory levels.')
+    writable_parent = folder.parent if folder.parent.exists() else ancestor
+    require(os.access(writable_parent, os.W_OK | os.X_OK), 'The nearest existing parent must be writable by the connected account.')
     return folder
+
+
+def create_clone_parent(config, folder, env):
+    # Validate the entire path before any mkdir. Never follow a symlink between
+    # checks/creation, change an existing directory, or elevate privileges.
+    home = pathlib.Path(env.get('HOME', str(pathlib.Path.home())))
+    destination(config, home)
+    fd = os.open('/', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    created = False
+    try:
+        for part in folder.parent.parts[1:]:
+            try:
+                next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            except FileNotFoundError:
+                try:
+                    os.mkdir(part, mode=0o750, dir_fd=fd)
+                    created = True
+                except FileExistsError:
+                    pass
+                next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = next_fd
+    except OSError:
+        raise Refused('Cannot safely create the deployment parent. Check permissions and symlink paths; existing files were preserved.') from None
+    finally:
+        os.close(fd)
+    no_links(folder.parent)
+    if created:
+        emit(status='progress', message='Created missing parent directories for this deployment. Existing directories were not changed.\n')
 
 
 def owned(folder, config, owner_repo):
@@ -328,6 +369,7 @@ def clone(config, folder, owner_repo, env):
         origin = checked(['git', 'config', '--local', '--get', 'remote.origin.url'], env=env, cwd=folder).decode().strip()
         require(repo(origin).lower() == owner_repo.lower(), 'Repository origin changed. Review the deployment.')
         return
+    create_clone_parent(config, folder, env)
     stage = pathlib.Path(tempfile.mkdtemp(prefix='.vps-pilot-clone-', dir=folder.parent))
     try:
         target = stage / 'repository'

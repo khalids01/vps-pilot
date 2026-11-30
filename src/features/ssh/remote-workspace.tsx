@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useModalBoundary } from "@/components/ui/modal-boundary";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { useAppSettings } from "@/features/settings/app-settings";
 import { SettingsPage } from "@/features/settings/settings-page";
@@ -27,6 +28,12 @@ import {
 } from "@/features/updates/sidebar-footer";
 import { UpdateSidebarNotice } from "@/features/updates/update-control";
 import type { ToolId } from "@/features/workspace/fixtures";
+import {
+  clampSplit,
+  SplitToolControls,
+  ToolDivider,
+  type ToolPair,
+} from "@/features/workspace/tool-split";
 import {
   closeToolTab,
   ToolTabs,
@@ -98,6 +105,9 @@ interface RemoteWorkspaceProps {
   status?: ConnectionStatus;
   selectedTool: ToolId;
   openTools?: ToolId[];
+  splitTools?: ToolPair;
+  splitRatio?: number;
+  onSplitChange?: (tools: ToolPair | null, ratio: number) => void;
   onToolTabsChange?: (tools: ToolId[], selected: ToolId) => void;
   active: boolean;
   onSelectTool: (tool: ToolId) => void;
@@ -137,9 +147,12 @@ function RemoteWorkspaceContent({
   status,
   selectedTool: requestedTool,
   openTools,
+  splitTools,
+  splitRatio,
+  onSplitChange,
   onToolTabsChange,
   active,
-  onSelectTool,
+  onSelectTool: navigate,
   onSettings,
   settingsOpen,
   sidebarCollapsed,
@@ -149,6 +162,11 @@ function RemoteWorkspaceContent({
   footerHost,
 }: RemoteWorkspaceProps & { footerHost: HTMLElement | null }) {
   const queryClient = useQueryClient();
+  const secondaryBoundary = useModalBoundary(
+    "secondary",
+    active || settingsOpen,
+  );
+  const [infoOpen, setInfoOpen] = useState(false);
   const { settings } = useAppSettings();
   const labels: Record<ToolId, string> = {
     overview: "Overview",
@@ -173,24 +191,68 @@ function RemoteWorkspaceContent({
   const tabs = toolTabs(openTools, selectedTool);
   const [closingTool, setClosingTool] = useState<ToolId | null>(null);
   function closeTab(id: ToolId) {
+    if (pairRef.current?.includes(id)) unsplit();
     const next = closeToolTab(tabs, selectedTool, id);
     onToolTabsChange?.(next.tabs, next.selected);
     setClosingTool(null);
   }
-  const [proxyOpened, setProxyOpened] = useState(selectedTool === "proxy");
-  const [pm2Opened, setPm2Opened] = useState(selectedTool === "pm2");
-  const [dockerOpened, setDockerOpened] = useState(selectedTool === "docker");
-  const [filesOpened, setFilesOpened] = useState(selectedTool === "files");
-  const [terminalOpened, setTerminalOpened] = useState(
-    selectedTool === "terminal",
-  );
+  const [pair, setPair] = useState<ToolPair | null>(splitTools ?? null);
+  const pairRef = useRef(pair);
+  pairRef.current = pair;
+  const focusPane = useRef(splitTools?.indexOf(selectedTool) === 1 ? 1 : 0);
+  const [ratio, setRatio] = useState(clampSplit(splitRatio ?? 50));
+  const ratioRef = useRef(ratio);
+  ratioRef.current = ratio;
+  const toolArea = useRef<HTMLElement | null>(null);
+  const [visited, setVisited] = useState<ToolId[]>([selectedTool]);
+  const visibleTools: ToolId[] = pair ?? [selectedTool];
+  const mountedTools = [...new Set([...visited, ...visibleTools])];
   useEffect(() => {
-    if (selectedTool === "terminal") setTerminalOpened(true);
-    if (selectedTool === "files") setFilesOpened(true);
-    if (selectedTool === "docker") setDockerOpened(true);
-    if (selectedTool === "pm2") setPm2Opened(true);
-    if (selectedTool === "proxy") setProxyOpened(true);
-  }, [selectedTool]);
+    setVisited((old) =>
+      [selectedTool, ...(pairRef.current ?? [])].every((id) => old.includes(id))
+        ? old
+        : [...new Set([...old, selectedTool, ...(pairRef.current ?? [])])],
+    );
+    if (pairRef.current?.includes(selectedTool))
+      focusPane.current = pairRef.current.indexOf(selectedTool);
+    else if (pairRef.current) {
+      const next = [...pairRef.current] as ToolPair;
+      next[focusPane.current] = selectedTool;
+      pairRef.current = next;
+      setPair(next);
+      onSplitChange?.(next, ratioRef.current);
+    }
+  }, [selectedTool, onSplitChange]);
+  function onSelectTool(id: ToolId) {
+    const current = pairRef.current;
+    if (current) {
+      const index = current.indexOf(id);
+      if (index >= 0) focusPane.current = index;
+      else {
+        const next = [...current] as ToolPair;
+        next[focusPane.current] = id;
+        pairRef.current = next;
+        setPair(next);
+        onSplitChange?.(next, ratioRef.current);
+      }
+    }
+    navigate(id);
+  }
+  function splitWith(id: ToolId) {
+    if (id === selectedTool) return;
+    const next: ToolPair = [selectedTool, id];
+    pairRef.current = next;
+    setPair(next);
+    focusPane.current = 0;
+    setVisited((old) => [...new Set([...old, ...next])]);
+    onSplitChange?.(next, ratioRef.current);
+    onToolTabsChange?.([...new Set([...tabs, id])], selectedTool);
+  }
+  function unsplit() {
+    pairRef.current = null;
+    setPair(null);
+    onSplitChange?.(null, ratioRef.current);
+  }
   const [phase, setPhase] = useState<
     "inspect" | "identity" | "password" | null
   >(null);
@@ -250,13 +312,112 @@ function RemoteWorkspaceContent({
       await refresh();
     }
   }
+  function renderTool(id: ToolId) {
+    const visible = active && !settingsOpen && visibleTools.includes(id);
+    switch (id) {
+      case "terminal":
+        return (
+          <Suspense fallback={<p>Loading terminal workspace…</p>}>
+            <RemoteTerminal profile={profile} connected={connected} />
+          </Suspense>
+        );
+      case "proxy":
+        return (
+          <RemoteProxy
+            profile={profile}
+            connected={connected}
+            active={visible}
+          />
+        );
+      case "pm2":
+        return (
+          <RemotePm2
+            profile={profile}
+            connected={connected}
+            active={visible}
+            onNavigate={onSelectTool}
+          />
+        );
+      case "files":
+        return (
+          <Suspense fallback={<p>Loading files workspace…</p>}>
+            <RemoteFiles profile={profile} connected={connected} />
+          </Suspense>
+        );
+      case "docker":
+        return (
+          <Suspense fallback={<p>Loading Docker workspace…</p>}>
+            <RemoteDocker
+              profile={profile}
+              connected={connected}
+              active={visible}
+            />
+          </Suspense>
+        );
+      case "server-info":
+        return (
+          <ServerInfo
+            profile={profile}
+            connected={connected}
+            connectionId={status?.connectionId}
+            active={visible}
+            onNavigate={onSelectTool}
+          />
+        );
+      case "quick-setup":
+      case "ssh-access":
+        return (
+          <Suspense fallback={<p>Loading configuration workspace…</p>}>
+            <ConfigurationWorkspace
+              visible={visible}
+              tool={id}
+              profile={profile}
+              connected={connected}
+              onNavigate={onSelectTool}
+              onOpenProfile={onOpenProfile}
+            />
+          </Suspense>
+        );
+      default:
+        return (
+          <>
+            <RemoteInspection
+              profile={profile}
+              connected={connected}
+              tool={labels[id]}
+              connectionId={status?.connectionId ?? undefined}
+              active={visible}
+              autoLoad={[
+                "services",
+                "network",
+                "processes",
+                "firewall",
+              ].includes(id)}
+            />
+            {id !== "firewall" && (
+              <div className="mt-5">
+                <RemoteActions
+                  profile={profile}
+                  connected={connected}
+                  tool={labels[id]}
+                />
+              </div>
+            )}
+          </>
+        );
+    }
+  }
   return (
     <SidebarProvider
       open={!sidebarCollapsed}
       onOpenChange={(open) => onSidebarCollapsedChange(!open)}
       className="flex min-h-0 flex-1 flex-col"
     >
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b bg-sidebar/40 px-4 py-3 sm:px-6">
+      <header
+        ref={secondaryBoundary}
+        data-secondary-tabbar
+        className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b bg-sidebar/40 px-4 py-3 sm:px-6"
+      >
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <SidebarTrigger aria-label="Toggle tool sidebar" />
           <ToolTabs
@@ -264,19 +425,38 @@ function RemoteWorkspaceContent({
             selected={selectedTool}
             labels={labels}
             onSelect={onSelectTool}
+            onSplit={splitWith}
             onClose={(id) => {
               if (["terminal", "pm2", "files", "proxy", "docker"].includes(id))
                 setClosingTool(id);
               else closeTab(id);
             }}
           />
+          <SplitToolControls
+            tabs={tabs}
+            selected={selectedTool}
+            pair={pair}
+            labels={labels}
+            onSplit={splitWith}
+            onUnsplit={unsplit}
+            onSwap={() => {
+              if (!pairRef.current) return;
+              const next: ToolPair = [pairRef.current[1], pairRef.current[0]];
+              pairRef.current = next;
+              setPair(next);
+              focusPane.current = next.indexOf(selectedTool);
+              onSplitChange?.(next, ratioRef.current);
+            }}
+          />
         </div>
         {settings.statsPosition === "top" && settings.statsCollapsed && (
           <LiveMetricsBar />
         )}
-        <SshConnections profile={profile} status={status} active={active} />
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <details className="group relative">
+          <details
+            className="group relative"
+            onToggle={(event) => setInfoOpen(event.currentTarget.open)}
+          >
             <Tooltip content="Connection details">
               <summary
                 aria-label="Connection details"
@@ -285,18 +465,25 @@ function RemoteWorkspaceContent({
                 <Info className="size-4" />
               </summary>
             </Tooltip>
-            <dl className="absolute top-full right-0 z-20 mt-2 grid w-72 grid-cols-[4rem_minmax(0,1fr)] gap-x-3 gap-y-3 rounded-xl border bg-popover p-4 text-xs shadow-lg">
-              <dt className="text-muted-foreground">Host</dt>
-              <dd className="break-all">{profile.host}</dd>
-              <dt className="text-muted-foreground">User</dt>
-              <dd>{profile.username}</dd>
-              <dt className="text-muted-foreground">Port</dt>
-              <dd>{profile.port}</dd>
-              <dt className="text-muted-foreground">Key</dt>
-              <dd className="break-all">
-                {profile.identityFile || "SSH agent / default keys"}
-              </dd>
-            </dl>
+            <div className="absolute top-full right-0 z-20 mt-2 w-72 rounded-xl border bg-popover p-4 text-xs shadow-lg">
+              <dl className="grid grid-cols-[4rem_minmax(0,1fr)] gap-x-3 gap-y-2">
+                <dt className="text-muted-foreground">Host</dt>
+                <dd className="break-all">{profile.host}</dd>
+                <dt className="text-muted-foreground">User</dt>
+                <dd>{profile.username}</dd>
+                <dt className="text-muted-foreground">Port</dt>
+                <dd>{profile.port}</dd>
+                <dt className="text-muted-foreground">Key</dt>
+                <dd className="break-all">
+                  {profile.identityFile || "SSH agent / default keys"}
+                </dd>
+              </dl>
+              <SshConnections
+                profile={profile}
+                status={status}
+                active={(active || settingsOpen) && infoOpen}
+              />
+            </div>
           </details>
           <Tooltip content="Edit connection">
             <Button
@@ -396,7 +583,6 @@ function RemoteWorkspaceContent({
                             (key) => labels[key] === label,
                           );
                           if (id) onSelectTool(id);
-                          if (label === "Terminal") setTerminalOpened(true);
                         }}
                         className={`h-10 gap-3 px-3 data-active:text-primary! ${active ? "" : "text-muted-foreground"}`}
                       >
@@ -422,139 +608,55 @@ function RemoteWorkspaceContent({
         </nav>
         {settingsOpen && <SettingsPage />}
         <main
+          ref={toolArea}
           aria-label={`${profile.name}: Connection`}
-          className={`${settingsOpen ? "hidden" : ""} min-h-0 min-w-0 flex-1 ${tool === "Docker" ? "overflow-y-auto p-4 sm:p-6" : "overflow-y-auto p-5 sm:p-8"}`}
+          className={`${settingsOpen ? "hidden" : "grid"} relative isolate min-h-0 min-w-0 flex-1 overflow-hidden`}
+          style={{
+            gridTemplateColumns: pair
+              ? `minmax(0, ${ratio}fr) 6px minmax(0, ${100 - ratio}fr)`
+              : "minmax(0, 1fr)",
+          }}
         >
-          <div
-            className={
-              tool === "Docker" ? "w-full" : "mx-auto w-full max-w-6xl"
-            }
-          >
-            <div className={tool === "Docker" ? "w-full" : undefined}>
-              {terminalOpened && (
-                <div
-                  className={tool === "Terminal" ? "flex flex-col" : "hidden"}
-                >
-                  <Suspense fallback={<p>Loading terminal workspace…</p>}>
-                    <RemoteTerminal profile={profile} connected={connected} />
-                  </Suspense>
-                </div>
-              )}
-              {proxyOpened && (
-                <div className={tool === "Proxy" ? "block" : "hidden"}>
-                  <RemoteProxy
-                    profile={profile}
-                    connected={connected}
-                    active={active && tool === "Proxy" && !settingsOpen}
-                  />
-                </div>
-              )}
-              {selectedTool === "server-info" && (
-                <ServerInfo
-                  profile={profile}
-                  connected={connected}
-                  connectionId={status?.connectionId}
-                  active={active && !settingsOpen}
-                  onNavigate={onSelectTool}
-                />
-              )}
-              {pm2Opened && (
-                <div className={selectedTool === "pm2" ? "block" : "hidden"}>
-                  <RemotePm2
-                    profile={profile}
-                    connected={connected}
-                    active={active && tool === "PM2" && !settingsOpen}
-                    onNavigate={onSelectTool}
-                  />
-                </div>
-              )}
-              {dockerOpened && (
-                <div className={tool === "Docker" ? "w-full" : "hidden"}>
-                  <Suspense fallback={<p>Loading Docker workspace…</p>}>
-                    <RemoteDocker
-                      profile={profile}
-                      connected={connected}
-                      active={active && tool === "Docker" && !settingsOpen}
-                    />
-                  </Suspense>
-                </div>
-              )}
-              {filesOpened && (
-                <div className={tool === "Files" ? "block" : "hidden"}>
-                  <Suspense fallback={<p>Loading files workspace…</p>}>
-                    <RemoteFiles profile={profile} connected={connected} />
-                  </Suspense>
-                </div>
-              )}
-              {(selectedTool === "quick-setup" ||
-                selectedTool === "ssh-access") && (
-                <Suspense
-                  fallback={
-                    <p className="text-sm text-muted-foreground">
-                      Loading configuration workspace…
-                    </p>
-                  }
-                >
-                  <ConfigurationWorkspace
-                    visible={active && !settingsOpen}
-                    tool={selectedTool}
-                    profile={profile}
-                    connected={connected}
-                    onNavigate={onSelectTool}
-                    onOpenProfile={onOpenProfile}
-                  />
-                </Suspense>
-              )}
-              <div
-                className={
-                  tool === "Server Info" ||
-                  tool === "Quick Setup" ||
-                  tool === "SSH Access" ||
-                  tool === "Terminal" ||
-                  tool === "Files" ||
-                  tool === "Docker" ||
-                  tool === "PM2" ||
-                  tool === "Proxy" ||
-                  tool === "Server helper"
-                    ? "hidden"
-                    : "block"
+          {mountedTools.map((id) => (
+            <section
+              key={id}
+              aria-label={`${labels[id]} tool view`}
+              hidden={!visibleTools.includes(id)}
+              className={`min-h-0 min-w-0 overflow-auto p-4 ${pair && id === selectedTool ? "ring-1 ring-inset ring-primary/40" : ""}`}
+              style={{
+                gridColumn: pair ? (pair[0] === id ? 1 : 3) : 1,
+                gridRow: 1,
+              }}
+              onPointerDownCapture={() => {
+                if (pairRef.current?.includes(id)) {
+                  focusPane.current = pairRef.current.indexOf(id);
+                  if (selectedTool !== id) navigate(id);
                 }
-              >
-                <RemoteInspection
-                  profile={profile}
-                  connected={connected}
-                  tool={tool}
-                  connectionId={status?.connectionId ?? undefined}
-                  active={active && !settingsOpen}
-                  autoLoad={[
-                    "services",
-                    "network",
-                    "processes",
-                    "firewall",
-                  ].includes(selectedTool)}
-                />
-                {selectedTool !== "firewall" && (
-                  <div className="mt-5">
-                    <RemoteActions
-                      profile={profile}
-                      connected={connected}
-                      tool={tool}
-                    />
-                  </div>
-                )}
-              </div>
-              {tool === "Server helper" && (
-                <section className="rounded-lg border p-6">
-                  <h2 className="font-medium">SSH-first management</h2>
-                  <p className="mt-3 text-sm text-muted-foreground">
-                    Current features run directly over SSH and do not require a
-                    helper. No helper has been installed. Helper installation is
-                    unavailable.
-                  </p>
-                </section>
+              }}
+            >
+              {pair && (
+                <div className="mb-3 border-b pb-2 text-xs font-medium text-muted-foreground">
+                  {labels[id]}
+                </div>
               )}
-            </div>
-          </div>
+              <div className={pair ? "w-full" : "mx-auto w-full max-w-6xl"}>
+                {renderTool(id)}
+              </div>
+            </section>
+          ))}
+          {pair && (
+            <ToolDivider
+              ratio={ratio}
+              container={toolArea}
+              onChange={(value) => {
+                ratioRef.current = value;
+                setRatio(value);
+              }}
+              onCommit={() =>
+                onSplitChange?.(pairRef.current, ratioRef.current)
+              }
+            />
+          )}
         </main>
       </div>
       {settings.statsPosition === "footer" &&

@@ -40,7 +40,10 @@ function DialogOverlay({
   return (
     <DialogPrimitive.Backdrop
       data-slot="dialog-overlay"
-      style={{ ...style, top: "var(--vps-tabs-bottom, 0px)" }}
+      style={{
+        ...style,
+        top: "max(var(--vps-tabs-bottom, 0px), var(--vps-secondary-tabs-bottom, 0px))",
+      }}
       className={cn(
         "fixed inset-0 isolate z-50 bg-black/10 transition-opacity duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
         className,
@@ -66,8 +69,9 @@ function DialogContent({
         data-slot="dialog-content"
         style={{
           ...style,
-          top: "calc((100% + var(--vps-tabs-bottom, 0px)) / 2)",
-          maxHeight: "calc(100% - var(--vps-tabs-bottom, 0px) - 2rem)",
+          top: "calc((100% + max(var(--vps-tabs-bottom, 0px), var(--vps-secondary-tabs-bottom, 0px))) / 2)",
+          maxHeight:
+            "calc(100% - max(var(--vps-tabs-bottom, 0px), var(--vps-secondary-tabs-bottom, 0px)) - 2rem)",
           overflowY: "auto",
         }}
         className={cn(

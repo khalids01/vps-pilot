@@ -27,12 +27,14 @@ pub struct Settings {
     pub stats_position: StatsPosition,
     #[serde(default)]
     pub stats_collapsed: bool,
+    #[serde(default = "stats_layout_version")]
+    pub stats_layout_version: u8,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum StatsPosition {
-    #[default]
     Top,
+    #[default]
     Footer,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -53,6 +55,9 @@ pub enum Stat {
     DiskIo,
     Network,
 }
+fn stats_layout_version() -> u8 {
+    2
+}
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -69,12 +74,14 @@ impl Default for Settings {
             theme: Theme::default(),
             stats_position: StatsPosition::default(),
             stats_collapsed: false,
+            stats_layout_version: stats_layout_version(),
         }
     }
 }
 impl Settings {
     fn validate(&self) -> Result<(), String> {
-        if ![1, 2, 5].contains(&self.interval_seconds)
+        if self.stats_layout_version != 2
+            || ![1, 2, 5].contains(&self.interval_seconds)
             || !(50..=200).contains(&self.zoom_percent)
             || self.visible_stats.len() > 5
             || self
@@ -183,8 +190,12 @@ impl LocalDatabase {
         Ok(())
     }
     pub fn settings(&self) -> Result<Settings, String> {
-        let settings: Settings =
-            serde_json::from_str(&self.read("settings")?.ok_or(ERROR)?).map_err(|_| ERROR)?;
+        let source = self.read("settings")?.ok_or(ERROR)?;
+        let mut settings: Settings = serde_json::from_str(&source).map_err(|_| ERROR)?;
+        let raw: serde_json::Value = serde_json::from_str(&source).map_err(|_| ERROR)?;
+        if raw.get("statsLayoutVersion").is_none() {
+            settings.stats_position = StatsPosition::Footer;
+        }
         settings.validate()?;
         Ok(settings)
     }
@@ -1288,11 +1299,29 @@ mod setup_checkpoints_tests {
 mod stats_layout_tests {
     use super::*;
     #[test]
+    fn legacy_top_moves_to_footer_but_explicit_new_top_persists() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = LocalDatabase::open(&dir.path().join("app.sqlite3")).unwrap();
+        db.write(
+            "settings",
+            r#"{"liveStats":true,"intervalSeconds":1,"visibleStats":["cpu"],"statsPosition":"top","zoomPercent":125,"statsCollapsed":true}"#,
+        )
+        .unwrap();
+        let mut settings = db.settings().unwrap();
+        assert_eq!(settings.stats_position, StatsPosition::Footer);
+        assert_eq!(settings.zoom_percent, 125);
+        assert!(settings.stats_collapsed);
+        settings.stats_position = StatsPosition::Top;
+        db.write("settings", &serde_json::to_string(&settings).unwrap())
+            .unwrap();
+        assert_eq!(db.settings().unwrap().stats_position, StatsPosition::Top);
+    }
+    #[test]
     fn stats_layout_defaults_and_persists_without_resetting_old_settings() {
         let legacy =
             r#"{"liveStats":false,"intervalSeconds":5,"visibleStats":["cpu"],"zoomPercent":125}"#;
         let mut settings: Settings = serde_json::from_str(legacy).unwrap();
-        assert_eq!(settings.stats_position, StatsPosition::Top);
+        assert_eq!(settings.stats_position, StatsPosition::Footer);
         assert!(!settings.stats_collapsed);
         settings.stats_position = StatsPosition::Footer;
         settings.stats_collapsed = true;
