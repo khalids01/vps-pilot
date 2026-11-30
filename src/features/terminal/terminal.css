@@ -1,4 +1,7 @@
 .pilot-terminal-theme {
+  position: relative;
+  isolation: isolate;
+  z-index: 0;
   color-scheme: dark;
   --dv-group-view-background-color: var(--background);
   --dv-tabs-and-actions-container-background-color: var(--card);

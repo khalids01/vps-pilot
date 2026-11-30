@@ -3,11 +3,13 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   Container,
   Folder,
+  Info,
   KeyRound,
   LayoutDashboard,
   ListChecks,
   Network,
   Pencil,
+  PlugZap,
   Server,
   Shield,
   Terminal,
@@ -73,6 +75,7 @@ import {
   SidebarMenuItem,
   SidebarProvider,
 } from "@/components/ui/sidebar";
+import { Tooltip } from "@/components/ui/tooltip";
 import {
   address,
   type ConnectionStatus,
@@ -239,9 +242,14 @@ function RemoteWorkspaceContent({
         <SshConnections profile={profile} status={status} active={active} />
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <details className="group relative">
-            <summary className="cursor-pointer list-none rounded-md px-2 py-1 text-xs text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
-              Connection details
-            </summary>
+            <Tooltip content="Connection details">
+              <summary
+                aria-label="Connection details"
+                className="flex size-8 cursor-pointer list-none items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Info className="size-4" />
+              </summary>
+            </Tooltip>
             <dl className="absolute top-full right-0 z-20 mt-2 grid w-72 grid-cols-[4rem_minmax(0,1fr)] gap-x-3 gap-y-3 rounded-xl border bg-popover p-4 text-xs shadow-lg">
               <dt className="text-muted-foreground">Host</dt>
               <dd className="break-all">{profile.host}</dd>
@@ -255,37 +263,52 @@ function RemoteWorkspaceContent({
               </dd>
             </dl>
           </details>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onEditConnection}
-            disabled={busy}
-          >
-            <Pencil aria-hidden="true" />
-            Edit connection
-          </Button>
+          <Tooltip content="Edit connection">
+            <Button
+              aria-label="Edit connection"
+              variant="ghost"
+              size="icon-sm"
+              onClick={onEditConnection}
+              disabled={busy}
+            >
+              <Pencil aria-hidden="true" />
+            </Button>
+          </Tooltip>
           {connected ? (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setDisconnectError("");
-                setDisconnectOpen(true);
-              }}
-            >
-              <Unplug />
-              Disconnect
-            </Button>
+            <Tooltip content="Disconnect">
+              <Button
+                aria-label="Disconnect"
+                size="icon-sm"
+                variant="outline"
+                onClick={() => {
+                  setDisconnectError("");
+                  setDisconnectOpen(true);
+                }}
+              >
+                <Unplug />
+              </Button>
+            </Tooltip>
           ) : (
-            <Button
-              size="sm"
-              disabled={!status || busy || status.status === "connecting"}
-              onClick={inspect}
+            <Tooltip
+              content={
+                busy || status?.status === "connecting"
+                  ? "Connecting…"
+                  : "Connect"
+              }
             >
-              {busy || status?.status === "connecting"
-                ? "Connecting…"
-                : "Connect"}
-            </Button>
+              <Button
+                aria-label={
+                  busy || status?.status === "connecting"
+                    ? "Connecting…"
+                    : "Connect"
+                }
+                size="icon-sm"
+                disabled={!status || busy || status.status === "connecting"}
+                onClick={inspect}
+              >
+                <PlugZap />
+              </Button>
+            </Tooltip>
           )}
         </div>
       </header>
