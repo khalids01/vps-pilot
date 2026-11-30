@@ -18,10 +18,10 @@ class QuietHandler(BaseHTTPRequestHandler):
     def do_GET(self): self.send_response(200); self.end_headers()
     def log_message(self, *unused): pass
 
-assert sys.argv[1:]==['--disposable'] and os.geteuid()!=0
+assert sys.argv[1:] in (['--disposable'], ['--disposable', '--custom-only']) and os.geteuid()!=0
 ROOT=pathlib.Path(__file__).resolve().parents[2]/'src-tauri/src/ssh'
 scope={'__name__':'proxy_workspace'}
-exec((ROOT/'proxy_workspace.py').read_text()+(ROOT/'proxy_podman.py').read_text(),scope)
+exec((ROOT/'proxy_workspace.py').read_text()+(ROOT/'proxy_discovery.py').read_text()+(ROOT/'proxy_podman.py').read_text(),scope)
 # Keep fixture backups out of the developer's real home and proxy configuration.
 backup_temp=tempfile.TemporaryDirectory(prefix='vps-pilot-private-proxy-test-')
 scope['_user_backup_base']=lambda:pathlib.Path(backup_temp.name)
@@ -34,6 +34,7 @@ for manager,image,name,old,new,invalid in [
  ('nginx','docker.io/library/nginx:stable-alpine','nginx.conf','events {}\nhttp { server { listen 8080; location / { return 200 "old"; } } }\n','events {}\nhttp { server { listen 8080; location / { return 200 "new"; } } }\n','invalid config'),
  ('traefik','docker.io/library/traefik:v3','traefik.yml','entryPoints:\n  web:\n    address: ":8080"\nproviders:\n  file:\n    directory: /etc/traefik/dynamic\n','entryPoints:\n  web:\n    address: ":8081"\nproviders:\n  file:\n    directory: /etc/traefik/dynamic\n',None),
 ]:
+    if '--custom-only' in sys.argv:continue
     with tempfile.TemporaryDirectory(prefix='vps-pilot-proxy-test-') as temporary:
         root=pathlib.Path(temporary).resolve();root.chmod(0o755);path=root/name;path.write_text(old);path.chmod(0o644)
         if manager=='traefik':(root/'dynamic').mkdir()
@@ -94,3 +95,26 @@ for manager,image,name,old,new,invalid in [
                     import shutil
                     shutil.rmtree(backup)
                 finally:scope['_podman_active']=False
+
+# A custom configuration mount is discoverable and viewable, but never mutated.
+with tempfile.TemporaryDirectory(prefix='vps-pilot-custom-caddy-') as temporary:
+    root=pathlib.Path(temporary).resolve();root.chmod(0o755)
+    path=root/'Caddyfile';path.write_text(':8080 {\n respond custom\n}\n');path.chmod(0o644)
+    container='vps-pilot-custom-caddy-'+uuid.uuid4().hex[:10]
+    try:
+        ident=podman('run','-d','--name',container,'--label','vps-pilot.fixture=proxy-podman','--network','none','--mount',f'type=bind,src={root},dst=/srv/custom-proxy,ro','docker.io/library/caddy:2','caddy','run','--config','/srv/custom-proxy/Caddyfile').strip()
+        time.sleep(1)
+        item=next(value for value in scope['podman_instances']() if value['container']==ident)
+        assert item['config']=='/srv/custom-proxy/Caddyfile' and not item['editable'] and not item['actions']
+        opened=scope['main']({'operation':'open','instanceId':item['id'],'identity':item['identity']})
+        assert opened['files'][0]['content']==path.read_text() and not opened['files'][0]['editable']
+        for operation in ('validate','reload','restart','save','restore'):
+            try:
+                scope['main']({'operation':operation,'instanceId':item['id'],'identity':item['identity']})
+                raise AssertionError('Custom deployment mutation accepted')
+            except ValueError:pass
+        assert path.read_text()==':8080 {\n respond custom\n}\n'
+        assert podman('inspect','--format','{{.State.Running}}',ident).strip()=='true'
+        print('PASS custom Caddy mount discovery/read-only view; validation and all mutations blocked; process/file preserved',flush=True)
+    finally:
+        with contextlib.suppress(Exception):podman('rm','-f',container)

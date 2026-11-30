@@ -340,8 +340,9 @@ test.beforeEach(async ({ page }) => {
           if(cmd==="ssh_proxy_workspace_execute") {
             const w=window as any;const r=w.__proxyReviews?.[args.reviewId];if(!r)throw "Review expired";delete w.__proxyReviews[args.reviewId];w.__proxyExecuted??=[];w.__proxyExecuted.push(r.operation);
             const instances=[{id:"system:caddy",identity:"a".repeat(64),manager:"caddy",kind:"system",name:"caddy.service",status:"active",config:"/etc/caddy/Caddyfile",roots:[{host:"/etc/caddy",container:"/etc/caddy",directory:true}],editable:true,actions:true},{id:"docker:"+"b".repeat(64),identity:"b".repeat(64),manager:"nginx",kind:"docker",name:"web-proxy",status:"running",config:"/etc/nginx/nginx.conf",roots:[{host:"/var/apps/nginx",container:"/etc/nginx",directory:true}],editable:true,actions:true,composeProject:"fixture",composeService:"proxy"},{id:"system:traefik",identity:"c".repeat(64),manager:"traefik",kind:"system",name:"traefik.service",status:"active",config:"/etc/traefik/traefik.yml",roots:[{host:"/etc/traefik",container:"/etc/traefik",directory:true}],editable:true,actions:true}];
+            if(w.__proxyCustomLocation) Object.assign(instances[0], {config:"/var/www/caddy/Caddyfile",roots:[{host:"/var/www/caddy/Caddyfile",container:"/var/www/caddy/Caddyfile",directory:false}],editable:false,actions:false,message:"Nonstandard location; file viewing only."});
             const instance=instances.find(i=>i.id===r.instanceId)??instances[0];
-            if(r.operation==="inventory"||r.operation==="inspect")return {instances:w.__noCaddy?[]:instances,warnings:[]};
+            if(r.operation==="inventory"||r.operation==="inspect")return {instances:w.__noCaddy?[]:instances,warnings:[],locations:r.path?[{pid:321,ports:[80,443],manager:"caddy",config:r.path,evidence:"listener + executable + configuration argument",message:"Read-only discovery; no files changed.",instances:["system:caddy"]}]:[]};
             if(r.operation==="logs")return {logs:"fixture proxy logs"};
             if(r.operation==="save"&&w.__proxySaveFail)throw "Configuration changed outside VPS Pilot. Reopen configurations before saving.";
             if(r.operation==="save"&&instance.manager==="traefik"&&!args.acknowledgeTraefik)throw "Acknowledge validation limits";
@@ -5002,4 +5003,74 @@ test("all modals stay below the VPS tab bar at different zooms", async ({page}, 
   const bar=(await page.locator('[data-slot="vps-tab-bar"]').boundingBox())!;
   expect((await page.locator('[data-slot="dialog-overlay"]').last().boundingBox())!.y).toBeCloseTo(bar.y+bar.height,0);
   await page.keyboard.press("Escape");await expect(palette).toHaveCount(0);
+});
+
+
+test("workspace upgrade keeps secondary tabs and live terminal sessions while tools switch", async ({ page }, testInfo) => {
+  const nav = page.getByRole("navigation", { name: "Fixture Alpha tools", exact: true });
+  await nav.getByRole("button", { name: "Terminal", exact: true }).click();
+  await page.getByRole("button", { name: "New shell", exact: true }).click();
+  await expect(page.getByText(/Connected · normal shell/)).toBeVisible();
+  await nav.getByRole("button", { name: "PM2", exact: true }).click();
+  const tabs = page.getByRole("tablist", { name: "Server tools", exact: true });
+  await expect(tabs.getByRole("tab", { name: "Terminal", exact: true })).toBeVisible();
+  await expect(tabs.getByRole("tab", { name: "PM2", exact: true })).toHaveAttribute("aria-selected", "true");
+  await tabs.getByRole("tab", { name: "Terminal", exact: true }).click();
+  await expect(page.getByText(/Connected · normal shell/)).toBeVisible();
+  await tabs.getByRole("button", { name: "Close Terminal tool tab", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText("Terminal sessions, running deployments");
+  await page.getByRole("button", { name: "Close tool tab", exact: true }).click();
+  await expect(tabs.getByRole("tab", { name: "Terminal", exact: true })).toHaveCount(0);
+  await nav.getByRole("button", { name: "Terminal", exact: true }).click();
+  expect(await page.evaluate(() => (window as any).__calls.filter((call: any) => call.cmd === "ssh_terminal_open").length)).toBe(1);
+  expect(await page.evaluate(() => (window as any).__calls.filter((call: any) => call.cmd === "ssh_terminal_close").length)).toBe(0);
+  await page.screenshot({path:testInfo.outputPath("secondary-tool-tabs.png")});
+});
+
+test("workspace upgrade stats move and collapse without restarting their sampler", async ({ page }) => {
+  await expect(page.getByRole("button", { name: "CPU live metrics details", exact: true })).toBeVisible();
+  const started = await page.evaluate(() => (window as any).__calls.filter((call: any) => call.cmd === "ssh_monitor_start").length);
+  await page.getByRole("button", { name: "Collapse live stats", exact: true }).click();
+  await expect(page.getByRole("button", { name: "CPU live metrics details", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Footer bar", exact: true }).click();
+  await page.getByRole("navigation", { name: "Fixture Alpha tools", exact: true }).getByRole("button", {name:"Overview",exact:true}).click();
+  const footer=page.getByRole("region",{name:"Server stats footer",exact:true});
+  await expect(footer.getByRole("button", {name:"Expand live stats",exact:true})).toBeVisible();
+  await footer.getByRole("button",{name:"Expand live stats",exact:true}).click();
+  await expect(footer.getByRole("button",{name:"CPU live metrics details",exact:true})).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__calls.filter((call: any) => call.cmd === "ssh_monitor_start").length)).toBe(started);
+  await page.reload();
+  await expect(page.getByRole("region",{name:"Server stats footer",exact:true})).toBeVisible();
+});
+
+test("workspace upgrade icon labels and split dividers stay beneath modals", async ({ page }, testInfo) => {
+  const edit=page.getByRole("button",{name:"Edit connection",exact:true});
+  expect((await edit.boundingBox())!.width).toBeLessThanOrEqual(36);
+  await edit.hover();await expect(page.getByRole("tooltip")).toHaveText("Edit connection");
+  const nav=page.getByRole("navigation",{name:"Fixture Alpha tools",exact:true});
+  await nav.getByRole("button",{name:"Terminal",exact:true}).click();
+  await page.getByRole("button",{name:"New shell",exact:true}).click();
+  await page.getByRole("button",{name:"Split right",exact:true}).click();
+  await page.getByRole("button",{name:"Rename",exact:true}).click();
+  const dialog=page.getByRole("dialog",{name:"Rename terminal",exact:true});await expect(dialog).toBeVisible();
+  const area=await dialog.boundingBox();
+  const sash=await page.locator('.pilot-terminal-theme .dv-sash:visible').first().boundingBox();
+  expect(area).not.toBeNull();expect(sash).not.toBeNull();
+  const x=sash!.x+sash!.width/2,y=area!.y+area!.height/2;
+  expect(x).toBeGreaterThan(area!.x);expect(x).toBeLessThan(area!.x+area!.width);
+  expect(await dialog.evaluate((element,{x,y})=>element.contains(document.elementFromPoint(x,y)),{x,y})).toBe(true);
+  await page.screenshot({path:testInfo.outputPath("split-under-modal.png")});
+});
+
+test("workspace upgrade manually locates a nonstandard proxy without enabling mutations", async ({ page }) => {
+  await page.evaluate(() => { (window as any).__proxyCustomLocation=true; });
+  await page.getByRole("navigation",{name:"Fixture Alpha tools",exact:true}).getByRole("button",{name:"Proxy",exact:true}).click();
+  const proxy=page.getByRole("region",{name:"Proxy managers",exact:true});
+  await proxy.getByLabel("Proxy configuration location (optional)",{exact:true}).fill("/var/www/caddy");
+  await proxy.getByRole("button",{name:"Find location",exact:true}).click();
+  await expect(proxy.getByRole("region",{name:"Proxy location evidence",exact:true})).toContainText("/var/www/caddy");
+  const card=proxy.locator("article").filter({hasText:"caddy.service"});
+  await expect(card.getByRole("button",{name:"Reload",exact:true})).toBeDisabled();
+  expect(await page.evaluate(() => (window as any).__proxyExecuted.some((operation:string)=>["save","reload","restart","restore"].includes(operation)))).toBe(false);
 });

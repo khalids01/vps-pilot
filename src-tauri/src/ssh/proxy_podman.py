@@ -146,7 +146,11 @@ def _rootless_main(request):
     if operation == 'logs':
         return {'logs':run(['docker','logs','--tail','150',instance['container']], allow=True)[-64000:]}
     if operation == 'validate':
+        if not instance['actions']:
+            raise ValueError('This proxy requires manual ownership review; validation actions are disabled')
         return {'message':validate(instance)}
+    if operation in ('save', 'restore') and not instance['editable']:
+        raise ValueError('This configuration source is read-only')
     if operation not in ('save','reload','restart','restore'):
         raise ValueError('Unsupported account proxy operation')
     base = _user_backup_base()

@@ -22,7 +22,18 @@ export interface ProxyFile {
   editable: boolean;
   target?: string;
 }
+export interface ProxyLocation {
+  pid: number | null;
+  ports: number[];
+  manager?: string | null;
+  config: string;
+  binary?: string;
+  evidence: string;
+  message: string;
+  instances?: string[];
+}
 export interface ProxyResult {
+  locations?: ProxyLocation[];
   instances?: ProxyInstance[];
   warnings?: string[];
   instance?: ProxyInstance;

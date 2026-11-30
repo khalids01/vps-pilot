@@ -135,7 +135,9 @@ fn script() -> String {
     format!(
         "WORKER = {}\nROOT_PROTOCOL = {}\n{}",
         serde_json::to_string(
-            &(include_str!("proxy_workspace.py").to_string() + include_str!("proxy_podman.py"))
+            &(include_str!("proxy_workspace.py").to_string()
+                + include_str!("proxy_discovery.py")
+                + include_str!("proxy_podman.py"))
         )
         .unwrap(),
         serde_json::to_string(include_str!("proxy_privileged.py")).unwrap(),
@@ -234,7 +236,7 @@ pub async fn ssh_proxy_workspace_review(
     let id = Uuid::new_v4().to_string();
     let operation = serde_json::to_value(request.operation).unwrap();
     let plan = serde_json::json!({"id":id,"operation":operation,"instanceId":request.instance_id,"path":request.path,"privileged":request.operation != Operation::Inspect && !request.instance_id.starts_with("podman-user:"),
-        "command":if request.operation == Operation::Inspect { "Read systemd, Docker and account Podman proxy inventory".into() } else if request.instance_id.starts_with("podman-user:") { "Run the fixed proxy worker as the connected account against its local rootless Podman engine (private stdin)".into() } else { format!("sudo -S -p '[VPS Pilot proxy sudo] ' -- /usr/bin/python3 -I -S -u -c {}",super::docker::quoted(&(include_str!("proxy_workspace.py").to_string()+include_str!("proxy_podman.py")+"\n"+include_str!("proxy_privileged.py")))) },"expiresInSeconds":120});
+        "command":if request.operation == Operation::Inspect { "Read systemd, Docker and account Podman proxy inventory".into() } else if request.instance_id.starts_with("podman-user:") { "Run the fixed proxy worker as the connected account against its local rootless Podman engine (private stdin)".into() } else { format!("sudo -S -p '[VPS Pilot proxy sudo] ' -- /usr/bin/python3 -I -S -u -c {}",super::docker::quoted(&(include_str!("proxy_workspace.py").to_string()+include_str!("proxy_discovery.py")+include_str!("proxy_podman.py")+"\n"+include_str!("proxy_privileged.py")))) },"expiresInSeconds":120});
     // Keep the secret-bearing serialized payload zeroized; don't duplicate it in source metadata.
     let mut source = request;
     source.content.zeroize();

@@ -85,7 +85,7 @@ def config_name(manager, name, parent=""):
     return lower.endswith(('.yaml', '.yml', '.toml'))
 
 
-def argv_config(manager, args):
+def argv_config(manager, args, cwd=None):
     default = ROOTS[manager] + '/' + MAIN[manager]
     config = default
     for i, arg in enumerate(args):
@@ -99,6 +99,10 @@ def argv_config(manager, args):
             if os.path.isfile(candidate):
                 config = candidate
                 break
+    if not config.startswith('/') and cwd:
+        config = os.path.normpath(os.path.join(cwd, config))
+    if manager == 'caddy' and cwd and not any(arg in ('--config', '-c') or arg.startswith('--config=') for arg in args) and '--resume' not in args and os.path.isfile(os.path.join(cwd, 'Caddyfile')):
+        config = os.path.join(cwd, 'Caddyfile')
     clean_path(config)
     return config
 
@@ -125,12 +129,18 @@ def service(manager):
                 raise ValueError('Cannot reconstruct the stopped service startup command')
             exe = executable.group(1).strip()
             args = shlex.split(invocation.group(1))
-        if pathlib.Path(exe).name != manager or not exe.startswith(('/usr/bin/', '/usr/sbin/', '/usr/local/bin/', '/usr/local/sbin/')):
-            raise ValueError('The service executable needs manual review')
-        config = argv_config(manager, args)
-        if not (config == ROOTS[manager] or config.startswith(ROOTS[manager] + '/')):
-            raise ValueError('Configuration outside the standard proxy directory needs manual review')
-        blocked = any(props.get(key) for key in ('DropInPaths', 'Environment', 'EnvironmentFiles', 'Job', 'ExecStartPost', 'ExecStopPost', 'OnFailure', 'OnSuccess', 'RequiredBy', 'BoundBy', 'ConsistsOf', 'PropagatesStopTo', 'TriggeredBy'))
+        if pathlib.Path(exe).name != manager:
+            raise ValueError('The service executable does not identify this proxy manager')
+        custom_binary = not exe.startswith(('/usr/bin/', '/usr/sbin/', '/usr/local/bin/', '/usr/local/sbin/'))
+        if manager == 'nginx' and len(args) == 1 and args[0].startswith('nginx: master process '):
+            args = shlex.split(args[0][len('nginx: master process '):])
+        cwd = os.readlink('/proc/%s/cwd' % pid) if pid > 1 else None
+        config = argv_config(manager, args, cwd)
+        caddy_flags = [args[index + 1] for index, arg in enumerate(args[:-1]) if arg in ('--config', '-c')] + [arg.split('=', 1)[1] for arg in args if arg.startswith('--config=')]
+        file_mode = manager != 'caddy' or bool(caddy_flags and caddy_flags[-1] != '-') or not caddy_flags and bool(cwd and os.path.isfile(os.path.join(cwd, 'Caddyfile')))
+        custom_location = not (config == ROOTS[manager] or config.startswith(ROOTS[manager] + '/'))
+        result.update(config=config, roots=[{'host': config, 'container': config, 'directory': False}] if custom_location else result['roots'])
+        blocked = custom_location or custom_binary or not file_mode or any(props.get(key) for key in ('DropInPaths', 'Environment', 'EnvironmentFiles', 'Job', 'ExecStartPost', 'ExecStopPost', 'OnFailure', 'OnSuccess', 'RequiredBy', 'BoundBy', 'ConsistsOf', 'PropagatesStopTo', 'TriggeredBy'))
         if props.get('ExecStartPre'):
             pre = props['ExecStartPre']
             if manager != 'nginx' or not re.search(r'argv\[\]=/usr/sbin/nginx -t(?: | ;)', pre) or '/bin/sh' in pre:
@@ -154,7 +164,7 @@ def service(manager):
             blocked = True
         result.update(config=config, binary=exe, args=args, pid=pid, user=props.get('User', ''), editable=not blocked, actions=not blocked)
         if blocked:
-            result['message'] = 'Custom service settings require manual review; configuration viewing remains available'
+            result['message'] = 'Configuration source is not verified file mode; use the owning deployment. Actions are disabled.' if not file_mode else 'Nonstandard executable or configuration location; discovery and file viewing only. No relocation, reload or edits.' if custom_location or custom_binary else 'Custom service settings require manual review; configuration viewing remains available'
         result['_identity'] = props
     except (OSError, ValueError) as e:
         result['message'] = str(e) if isinstance(e, ValueError) else 'Permission to inspect the running service is required'
@@ -196,9 +206,10 @@ def docker_instances():
         labels = config.get('Labels') or {}
         mounts = c.get('Mounts') or []
         roots = []
+        main = argv_config(manager, args)
         for m in mounts:
             dest = m.get('Destination', '')
-            if m.get('Type') == 'bind' and (dest == ROOTS[manager] or dest.startswith(ROOTS[manager] + '/')):
+            if m.get('Type') == 'bind' and (dest == ROOTS[manager] or dest.startswith(ROOTS[manager] + '/') or main == dest or main.startswith(dest.rstrip('/') + '/')):
                 host = m.get('Source', '')
                 if host.startswith('/'):
                     roots.append(dict(host=host, container=dest, directory=os.path.isdir(host)))
@@ -216,7 +227,7 @@ def docker_instances():
                     editable=editable, actions=state.get('Running') is True and not guarded.get('Privileged'),
                     composeProject=labels.get('com.docker.compose.project'), composeService=labels.get('com.docker.compose.service'),
                     labelRoutes=any(k.startswith('traefik.http.') or k.startswith('traefik.tcp.') for k in labels),
-                    binary=manager, args=args)
+                    binary=manager, args=args, pid=state.get('Pid'))
         if not roots:
             item['message'] = 'No editable host bind-mounted configuration. Configuration may belong to the image, a volume, or Docker labels.'
         elif any(not r['directory'] for r in roots):
@@ -228,6 +239,8 @@ def docker_instances():
             item['message'] = 'Traefik startup settings belong to container arguments/environment. Mounted dynamic files remain editable; update startup settings in the owning deployment.'
         if managed:
             item.update(editable=False, actions=False, message='Configuration is generated or owned by ' + managed + '. Update its owning deployment; direct file changes are disabled.')
+        if not main.startswith(ROOTS[manager] + '/'):
+            item.update(editable=False, actions=False, message='Custom container configuration location detected. File viewing only; update the owning deployment to change it.')
         item['_identity'] = {'engine': engine.get('id'), 'id': container, 'image': c.get('Image'), 'started': state.get('StartedAt'), 'mounts': mounts,
                              'args': args, 'labels': labels, 'envHash': digest(config.get('Env') or [])}
         results.append(item)
@@ -646,7 +659,11 @@ def main(request):
         text = run(['docker', 'logs', '--tail', '150', instance['container']], allow=True) if instance['kind'] == 'docker' else run(['journalctl', '--no-pager', '-n', '150', '-u', instance['name']], allow=True)
         return {'logs': text[-64000:]}
     if operation == 'validate':
+        if not instance['actions']:
+            raise ValueError('This proxy requires manual ownership review; validation actions are disabled')
         return {'message': validate(instance)}
+    if operation in ('save', 'restore') and not instance['editable']:
+        raise ValueError('This configuration source is read-only')
     if operation not in ('save', 'reload', 'restart', 'restore'):
         raise ValueError('Unsupported proxy operation')
     if os.geteuid() != 0:

@@ -18,6 +18,7 @@ import { ProxyTextEditor as TextEditor } from "./proxy-text-editor";
 import type {
   ProxyInstance,
   ProxyIntent,
+  ProxyLocation,
   ProxyResult,
 } from "./proxy-workspace-types";
 import { statusBadge } from "./structured-report";
@@ -42,6 +43,8 @@ export function RemoteProxy({
 }) {
   const { connectionId } = useConfiguration();
   const [instances, setInstances] = useState<ProxyInstance[]>([]);
+  const [locations, setLocations] = useState<ProxyLocation[]>([]);
+  const [location, setLocation] = useState("");
   const [detected, setDetected] = useState(false);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [workspace, setWorkspace] = useState<ProxyResult | null>(null);
@@ -83,6 +86,8 @@ export function RemoteProxy({
     inventoryRead.current = null;
     generation.current++;
     setInstances([]);
+    setLocations([]);
+    setLocation("");
     setDetected(false);
     setWarnings([]);
     setWorkspace(null);
@@ -120,9 +125,6 @@ export function RemoteProxy({
     if (!isActive) {
       generation.current++;
       clearReview();
-      setWorkspace(null);
-      setActive(null);
-      setLogs(null);
       setBusy(false);
     }
   }, [isActive, clearReview]);
@@ -180,6 +182,7 @@ export function RemoteProxy({
       if (current !== generation.current) return;
       if (result.instances) {
         setInstances(result.instances);
+        setLocations(result.locations ?? []);
         setDetected(true);
         setWarnings(result.warnings ?? []);
         setWorkspace(null);
@@ -227,40 +230,48 @@ export function RemoteProxy({
       if (current === generation.current) setBusy(false);
     }
   }
-  const inventory = useCallback(async () => {
-    if (!connected || !connectionId) return;
-    const current = ++generation.current;
-    inventoryRead.current = { connectionId, time: Date.now() };
-    setBusy(true);
-    setError("");
-    try {
-      const review = await invoke<Plan>("ssh_proxy_workspace_review", {
-        request: {
-          operation: "inspect",
-          profileId: profile.id,
-          profileRevision: profile.revision,
-          connectionId,
-        },
-      });
-      if (current !== generation.current) {
-        await invoke("ssh_proxy_workspace_reject", { reviewId: review.id });
-        return;
+  const inventory = useCallback(
+    async (path = "") => {
+      if (!connected || !connectionId) return;
+      const current = ++generation.current;
+      inventoryRead.current = { connectionId, time: Date.now() };
+      setBusy(true);
+      setError("");
+      try {
+        const review = await invoke<Plan>("ssh_proxy_workspace_review", {
+          request: {
+            operation: "inspect",
+            path,
+            profileId: profile.id,
+            profileRevision: profile.revision,
+            connectionId,
+          },
+        });
+        if (current !== generation.current) {
+          await invoke("ssh_proxy_workspace_reject", { reviewId: review.id });
+          return;
+        }
+        const result = await invoke<ProxyResult>(
+          "ssh_proxy_workspace_execute",
+          {
+            reviewId: review.id,
+            password: "",
+            acknowledgeTraefik: false,
+          },
+        );
+        if (current !== generation.current) return;
+        setInstances(result.instances ?? []);
+        setLocations(result.locations ?? []);
+        setWarnings(result.warnings ?? []);
+        setDetected(true);
+      } catch (failure) {
+        if (current === generation.current) setError(safeError(failure));
+      } finally {
+        if (current === generation.current) setBusy(false);
       }
-      const result = await invoke<ProxyResult>("ssh_proxy_workspace_execute", {
-        reviewId: review.id,
-        password: "",
-        acknowledgeTraefik: false,
-      });
-      if (current !== generation.current) return;
-      setInstances(result.instances ?? []);
-      setWarnings(result.warnings ?? []);
-      setDetected(true);
-    } catch (failure) {
-      if (current === generation.current) setError(safeError(failure));
-    } finally {
-      if (current === generation.current) setBusy(false);
-    }
-  }, [connected, connectionId, profile.id, profile.revision]);
+    },
+    [connected, connectionId, profile.id, profile.revision],
+  );
   useEffect(() => {
     if (!isActive || !connected || !connectionId) return;
     if (
@@ -283,6 +294,75 @@ export function RemoteProxy({
           {busy ? "Working…" : error ? "Retry" : "Refresh"}
         </Button>
       </div>
+      <div className="space-y-2 border-b pb-4">
+        <label
+          htmlFor="proxy-location"
+          className="text-xs text-muted-foreground"
+        >
+          Proxy configuration location (optional)
+        </label>
+        <div className="flex gap-2">
+          <Input
+            id="proxy-location"
+            placeholder="/var/www/caddy or /path/to/Caddyfile"
+            value={location}
+            onChange={(event) => setLocation(event.target.value)}
+            disabled={busy}
+          />
+          <Button
+            variant="outline"
+            disabled={!connected || busy || !location.startsWith("/")}
+            onClick={() => void inventory(location)}
+          >
+            Find location
+          </Button>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Checks web-port owners, startup paths and existing service/container
+          mounts. Discovery does not move files or change a running proxy.
+        </p>
+      </div>
+      {locations.length > 0 && (
+        <section
+          aria-label="Proxy location evidence"
+          className="space-y-3 border-b pb-4"
+        >
+          {locations.map((item) => (
+            <div
+              key={`${item.pid}-${item.config}-${item.evidence}`}
+              className="space-y-1 text-xs"
+            >
+              <p className="font-medium">
+                {item.manager ?? "Port owner / selected location"}
+                {item.pid ? ` · PID ${item.pid}` : ""}
+                {item.ports.length ? ` · ports ${item.ports.join(", ")}` : ""}
+              </p>
+              {item.config && (
+                <p className="break-all font-mono text-muted-foreground">
+                  {item.config}
+                </p>
+              )}
+              <p className="text-muted-foreground">
+                {item.evidence}. {item.message}
+              </p>
+              {item.instances?.map((id) => {
+                const match = instances.find((instance) => instance.id === id);
+                return match ? (
+                  <Button
+                    key={id}
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => void review({ operation: "open" }, match)}
+                  >
+                    View {match.name}
+                  </Button>
+                ) : null;
+              })}
+            </div>
+          ))}
+        </section>
+      )}
       {error && (
         <p
           role="alert"
@@ -301,7 +381,9 @@ export function RemoteProxy({
           variant="outline"
           size="sm"
           disabled={busy}
-          onClick={() => void review({ operation: "inventory" })}
+          onClick={() =>
+            void review({ operation: "inventory", path: location })
+          }
         >
           Read inventory with sudo
         </Button>

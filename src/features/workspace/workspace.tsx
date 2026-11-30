@@ -535,7 +535,18 @@ function WorkspaceContent() {
         ...current.servers,
         [id]: {
           ...(current.servers[id] ?? newServerPreferences()),
-          ...(tool ? { tool } : {}),
+          ...(tool
+            ? {
+                tool,
+                toolTabs: [
+                  ...new Set([
+                    ...(current.servers[id]?.toolTabs ?? []),
+                    current.servers[id]?.tool ?? "overview",
+                    tool,
+                  ]),
+                ],
+              }
+            : {}),
         },
       },
     }));
@@ -784,9 +795,8 @@ function WorkspaceContent() {
                             tool,
                             toolTabs: [
                               ...new Set([
-                                ...(current.servers[id]?.toolTabs ?? [
-                                  current.servers[id]?.tool ?? "overview",
-                                ]),
+                                ...(current.servers[id]?.toolTabs ?? []),
+                                current.servers[id]?.tool ?? "overview",
                                 tool,
                               ]),
                             ],

@@ -118,7 +118,9 @@ jobs:
           python3 tests/fixtures/app-deploy-pm2.test.py
       - name: Check proxy workspace policy
         if: runner.os == 'Linux'
-        run: python3 tests/fixtures/proxy-workspace.test.py
+        run: |
+          python3 tests/fixtures/proxy-workspace.test.py
+          python3 tests/fixtures/proxy-discovery.test.py
       - name: Check database backup adapter
         if: runner.os == 'Linux'
         run: python3 tests/fixtures/docker-database.test.py
