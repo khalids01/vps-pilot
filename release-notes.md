@@ -1,9 +1,8 @@
-# VPS Pilot 0.2.25
+# VPS Pilot 0.2.26
 
-- Replace connection actions with compact Info, Edit and Disconnect icons with hover/focus labels.
-- Keep terminal split handles and drag layers beneath dialogs.
-- Add persistent secondary tool tabs within each VPS, with keyboard navigation and safe close behavior that preserves sessions and running work.
-- Add top/footer stats placement and icon collapse in Settings. Footer stats share the existing command bar and use the same sampler.
-- Discover web-port owners and nonstandard proxy configuration locations, including Caddy working-directory files and custom Docker/Podman mounts. Allow an explicit configuration-location hint.
-
-Nonstandard or unverified proxy deployments remain read-only. Discovery never moves files, reloads services, or grants mutation permissions from a path or port alone.
+- Move existing stats layouts to the app footer, keeping collapse controls and the optional Top setting.
+- Keep both VPS tabs and secondary tool tabs clear above modal backdrops, including at different zoom levels.
+- Split two tools side by side with a draggable divider, swap and unsplit controls, and saved per-server layouts. Terminal sessions survive these layout changes.
+- Move SSH connection counts and peers into the compact connection information dropdown, loading them only when opened.
+- Suggest deployment parent directories, preview the full clone destination, and mark required fields with red asterisks.
+- Create missing deployment parent folders during explicit repository preparation or deployment, without overwriting existing files or following symlinks.
