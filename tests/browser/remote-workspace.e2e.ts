@@ -5144,7 +5144,14 @@ test("browser tabs use explicit sidebar menus and drag to reorder without creati
   await page.mouse.move(from.x+from.width/2,from.y+from.height/2);await page.mouse.down();
   await page.mouse.move(to.x+4,to.y+to.height/2,{steps:18});await page.mouse.up();
   await expect(tabs.getByRole("tab")).toHaveText(["Files","PM2"]);
-  await page.clock.fastForward(250);await page.reload();
+  await expect.poll(async () => {
+    await page.clock.fastForward(200);
+    return page.evaluate(id => {
+      const saved = JSON.parse(localStorage.getItem("__fixture_documents") ?? "{}")["vps-pilot:sample-workspace:v1"];
+      return saved ? JSON.parse(saved).servers[`remote:${id}`]?.toolTabs : null;
+    }, first);
+  }).toEqual(["files","pm2"]);
+  await page.reload();
   await expect(tabs.getByRole("tab")).toHaveText(["Files","PM2"]);
   await page.getByRole("navigation",{name:"Fixture Alpha tools",exact:true}).getByRole("button",{name:"Overview",exact:true}).click();
   await expect(tabs.getByRole("tab")).toHaveText(["Files","PM2"]);
@@ -5195,4 +5202,13 @@ test("browser tabs connection buttons show state and primary Connect opens only 
   await page.emulateMedia({reducedMotion:"reduce"});await page.evaluate(()=>(window as any).__connectionPresentation="disconnected");await page.clock.fastForward(2100);
   expect(await primary.evaluate(el=>getComputedStyle(el).animationName)).toBe("none");
   await page.screenshot({path:testInfo.outputPath("connection-affordances.png"),animations:"disabled"});
+  await page.getByRole("button",{name:"Close Fixture Alpha SSH tab",exact:true}).click();
+  await page.getByRole("dialog").getByRole("button",{name:"Disconnect and close",exact:true}).click();
+  await expect(page.getByRole("tab",{name:/Fixture Alpha/})).toHaveCount(0);
+  await page.getByRole("button",{name:"Fleet home",exact:true}).click();
+  await page.getByRole("article",{name:"Fixture Alpha server",exact:true}).getByRole("button",{name:"Open workspace",exact:true}).click();
+  await expect(page.getByRole("navigation",{name:"Fixture Alpha tools",exact:true})).toBeVisible();
+  await page.clock.fastForward(500);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await page.evaluate(()=>(window as any).__calls.filter((c:any)=>c.cmd==="ssh_inspect").length)).toBe(1);
 });

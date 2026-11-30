@@ -115,6 +115,7 @@ interface RemoteWorkspaceProps {
   onSplitChange?: (tools: ToolPair | null, ratio: number) => void;
   onToolTabsChange?: (tools: ToolId[], selected: ToolId) => void;
   connectionRequest?: number;
+  onConnectionRequestHandled?: (sequence: number) => void;
   onConnectionErrorChange?: (error: boolean) => void;
   active: boolean;
   onSelectTool: (tool: ToolId) => void;
@@ -155,6 +156,7 @@ function RemoteWorkspaceContent({
   selectedTool: requestedTool,
   openTools,
   connectionRequest,
+  onConnectionRequestHandled,
   onConnectionErrorChange,
   splitTools,
   splitRatio,
@@ -330,7 +332,8 @@ function RemoteWorkspaceContent({
       return;
     handledConnectionRequest.current = connectionRequest;
     connectionAction.current();
-  }, [active, connectionRequest]);
+    onConnectionRequestHandled?.(connectionRequest);
+  }, [active, connectionRequest, onConnectionRequestHandled]);
   function renderTool(id: ToolId) {
     const visible = active && !settingsOpen && visibleTools.includes(id);
     switch (id) {

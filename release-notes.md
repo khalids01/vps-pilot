@@ -1,8 +1,6 @@
-# VPS Pilot 0.2.26
+# VPS Pilot 0.2.27
 
-- Move existing stats layouts to the app footer, keeping collapse controls and the optional Top setting.
-- Keep both VPS tabs and secondary tool tabs clear above modal backdrops, including at different zoom levels.
-- Split two tools side by side with a draggable divider, swap and unsplit controls, and saved per-server layouts. Terminal sessions survive these layout changes.
-- Move SSH connection counts and peers into the compact connection information dropdown, loading them only when opened.
-- Suggest deployment parent directories, preview the full clone destination, and mark required fields with red asterisks.
-- Create missing deployment parent folders during explicit repository preparation or deployment, without overwriting existing files or following symlinks.
+- Keep ordinary page navigation separate from secondary tabs. Right-click a sidebar page to open it in a new tab or in a new tab with split view.
+- Drag secondary tabs to rearrange them and save their order per VPS. Shift-click two tabs and use Split selected tabs to view them side by side. Preserve sessions when switching pages, returning to a split, or closing tool tabs.
+- Add a visible Connect button to disconnected primary VPS tabs. Both connection controls use gold when disconnected, green when connected, and red on connection errors.
+- Add a subtle disconnected-button pulse that respects reduced-motion preferences. Primary-tab actions use the same host-key, authentication, and disconnect-confirmation dialogs as the workspace controls.

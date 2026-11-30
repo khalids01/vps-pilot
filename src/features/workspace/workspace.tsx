@@ -786,6 +786,13 @@ function WorkspaceContent() {
                     active={
                       !fleetOpen && !settingsOpen && activeServerId === id
                     }
+                    onConnectionRequestHandled={(sequence) =>
+                      setConnectionRequest((current) =>
+                        current.id === id && current.sequence === sequence
+                          ? { ...current, id: "" }
+                          : current,
+                      )
+                    }
                     onConnectionErrorChange={(error) =>
                       setConnectionErrors((current) =>
                         current[id] === error
