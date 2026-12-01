@@ -624,3 +624,21 @@ Every release uploads all seven fixed-name copies and includes them in checksums
 before marking itself latest. Immutable versioned installers and signed updater
 URLs are preserved. The page does not fetch a download manifest or call the GitHub API at all, so
 cached or unavailable metadata cannot pin the buttons to an old build.
+
+
+PM2 process logs have a close button and a viewport-height scroll area. Select
+one or more processes and choose **Open in Terminal** to open the Terminal tool
+tab with a shell tab in each selected process's working directory. This does not
+restart or deploy processes. New apps use **Deploy new app**; existing saved
+workflows remain available for editing and deployment.
+
+Docker **Terminal** and database-client buttons open a large console directly
+below the container row. Use the client selector for psql, mysql, mariadb or
+mongosh; the matching client must be installed inside that running container.
+Clients connect to the container's loopback address and prompt for their password.
+The optional password field is only for the copyable connection URL, not terminal
+authentication. URLs use matching published port bindings where present; loopback
+bindings require server-local access or an SSH tunnel, and unpublished ports are
+labeled for the container network. Credentials remain transient and the URL is
+masked until revealed. Closing a console ends its terminal sessions; database
+commands already submitted can continue executing.

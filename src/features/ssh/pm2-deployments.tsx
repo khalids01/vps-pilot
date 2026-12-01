@@ -331,36 +331,38 @@ export function Pm2Deployments({
     >
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="mr-auto font-semibold">Deployments</h2>
-        <Button
-          variant="outline"
-          disabled={busy || saving || !saved.data}
-          onClick={() =>
-            setEditing({
-              id: crypto.randomUUID(),
-              name: "",
-              steps: [
-                {
-                  id: crypto.randomUUID(),
-                  text: "git pull --ff-only",
-                  enabled: true,
-                },
-                {
-                  id: crypto.randomUUID(),
-                  text: "bun install --frozen-lockfile",
-                  enabled: true,
-                },
-                {
-                  id: crypto.randomUUID(),
-                  text: "bun run build",
-                  enabled: true,
-                },
-              ],
-              targets: [],
-            })
-          }
-        >
-          {profileId ? "New workflow" : "New app"}
-        </Button>
+        {!profileId && (
+          <Button
+            variant="outline"
+            disabled={busy || saving || !saved.data}
+            onClick={() =>
+              setEditing({
+                id: crypto.randomUUID(),
+                name: "",
+                steps: [
+                  {
+                    id: crypto.randomUUID(),
+                    text: "git pull --ff-only",
+                    enabled: true,
+                  },
+                  {
+                    id: crypto.randomUUID(),
+                    text: "bun install --frozen-lockfile",
+                    enabled: true,
+                  },
+                  {
+                    id: crypto.randomUUID(),
+                    text: "bun run build",
+                    enabled: true,
+                  },
+                ],
+                targets: [],
+              })
+            }
+          >
+            New app
+          </Button>
+        )}
         <Button disabled={busy || !chosen.length} onClick={prepare}>
           Deploy selected
         </Button>

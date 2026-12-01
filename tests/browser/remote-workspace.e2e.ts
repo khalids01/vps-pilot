@@ -327,7 +327,7 @@ test.beforeEach(async ({ page }) => {
         unregisterCallback: () => {},
         invoke: async (cmd: string, args: Record<string, any> = {}) => {
           // No credentials or user terminal input are retained by the mock.
-          calls.push({ cmd, profileId: args.profileId, ...(cmd==="app_save_document"?{key:args.key}:{}), ...(cmd.startsWith("app_setup_key")?{...(typeof args.fileName==="string"?{fileName:args.fileName}:{}),...(typeof args.keyId==="string"?{keyId:args.keyId}:{})}:{}), ...(cmd==="ssh_docker_query"?{query:args.query}:{}), ...(cmd==="ssh_terminal_open"&&args.container?{container:args.container}:{}), ...(cmd === "ssh_monitor_start" ? {intervalSeconds: args.intervalSeconds} : {}), ...(cmd.startsWith("ssh_configuration_") ? {connectionId:args.connectionId, operationId:args.operationId, ...(args.snapshotId?{snapshotId:args.snapshotId}:{}), ...(args.reviewId?{reviewId:args.reviewId}:{}), ...(Array.isArray(args.selected)?{selected:args.selected}:{})} : {}), ...(cmd.startsWith("ssh_setup_") ? {connectionId:args.connectionId, ...(args.profileRevision?{profileRevision:args.profileRevision}:{}), ...(args.keyId?{keyId:args.keyId}:{}), ...(args.proofId?{proofId:args.proofId}:{}), ...(args.reviewId?{reviewId:args.reviewId}:{}), ...(args.alias?{alias:args.alias}:{}), ...(typeof args.username==="string"?{username:args.username}:{}), ...(typeof args.port==="number"?{port:args.port}:{})} : {}) });
+          calls.push({ cmd, profileId: args.profileId, ...(cmd==="app_save_document"?{key:args.key}:{}), ...(cmd.startsWith("app_setup_key")?{...(typeof args.fileName==="string"?{fileName:args.fileName}:{}),...(typeof args.keyId==="string"?{keyId:args.keyId}:{})}:{}), ...(cmd==="ssh_docker_query"?{query:args.query}:{}), ...(cmd==="ssh_terminal_open"?{container:args.container,cwd:args.cwd,database:args.database}:{}), ...(cmd === "ssh_monitor_start" ? {intervalSeconds: args.intervalSeconds} : {}), ...(cmd.startsWith("ssh_configuration_") ? {connectionId:args.connectionId, operationId:args.operationId, ...(args.snapshotId?{snapshotId:args.snapshotId}:{}), ...(args.reviewId?{reviewId:args.reviewId}:{}), ...(Array.isArray(args.selected)?{selected:args.selected}:{})} : {}), ...(cmd.startsWith("ssh_setup_") ? {connectionId:args.connectionId, ...(args.profileRevision?{profileRevision:args.profileRevision}:{}), ...(args.keyId?{keyId:args.keyId}:{}), ...(args.proofId?{proofId:args.proofId}:{}), ...(args.reviewId?{reviewId:args.reviewId}:{}), ...(args.alias?{alias:args.alias}:{}), ...(typeof args.username==="string"?{username:args.username}:{}), ...(typeof args.port==="number"?{port:args.port}:{})} : {}) });
           if(cmd==="ssh_project_env_read")return {path:args.path,content:(window as any).__envContent??"# keep\nAPI_URL=https://old.invalid\nTOKEN=fixture-env-secret\n",revision:String((window as any).__envRevision??1),size:80,permissions:33152};
           if(cmd==="ssh_project_env_review"){(window as any).__envDraft=args.content;return {token:"env-review",profileId:args.profileId,path:args.path,operation:"environment",bytes:args.content.length,backupPath:args.path+".backup",expiresInSeconds:120};}
           if(cmd==="ssh_file_commit"&&args.token==="env-review"){(window as any).__envContent=(window as any).__envDraft;(window as any).__envRevision=2;return {path:"/home/tester/.env",revision:"2",backupPath:"/home/tester/.backup"};}
@@ -361,6 +361,7 @@ test.beforeEach(async ({ page }) => {
             localStorage.setItem("__pm2Workflows",args.value);return null;
           }
           if(cmd==="ssh_pm2_status"&&(window as any).__pm2Missing)return {installed:false,processes:[]};
+          if(cmd==="ssh_pm2_status"&&args.process!==undefined&&(window as any).__holdPm2Logs)return new Promise(resolve=>{(window as any).__releasePm2Logs=()=>resolve({logs:"late fixture log"});});
           if(cmd==="ssh_pm2_status")return args.process!==undefined?{logs:"fixture log entry"}:{installed:true,processes:[{id:0,name:"web",folder:"/home/tester",status:"online",cpu:1,memory:1048576,restarts:2,uptime:Date.now()-60000},...((window as any).__pm2Extra?[{id:1,name:"api",folder:"/home/tester/api",status:"online",cpu:1,memory:1048576,restarts:0,uptime:Date.now()-1000}]:[])]};
           if(cmd==="ssh_pm2_review"){
             const id=crypto.randomUUID();const w=window as any;w.__pm2Reviews??={};w.__pm2Reviews[id]=args.deployment;return id;
@@ -1892,7 +1893,6 @@ test("Docker logs require review and container terminals stay alive across navig
  const count=await page.evaluate(()=>(window as any).__calls.filter((c:any)=>c.cmd==="ssh_terminal_open").length);
  expect(await page.evaluate(()=>(window as any).__calls.filter((c:any)=>c.cmd==="ssh_terminal_open").at(-1).container)).toBe("a".repeat(64));
  const closed=await page.evaluate(()=>(window as any).__calls.filter((c:any)=>c.cmd==="ssh_stream_close").length);
- await docker.getByRole("button",{name:"Close details",exact:true}).click();
  await expect(docker.getByRole("complementary",{name:"Container inspector"})).toBeHidden();
  expect(await page.evaluate(()=>(window as any).__calls.filter((c:any)=>c.cmd==="ssh_stream_close").length)).toBe(closed);
  await docker.getByRole("button",{name:"Open container details",exact:true}).click();
@@ -4861,14 +4861,15 @@ test("six-step setup approves each SSH sudo command and retries only the local c
 });
 
 
-test("PM2 saves a shared workflow, binds two servers and continues other projects after failure",async({page})=>{
+test("PM2 edits a saved shared workflow, binds two servers and continues other projects after failure",async({page})=>{
+ await page.evaluate(()=>localStorage.setItem("__pm2Workflows",JSON.stringify({version:1,apps:[{id:"saved-website",name:"Website",steps:[{id:"pull",text:"git pull --ff-only",enabled:true}],targets:[]}]})));
  await page.getByRole("navigation",{name:"Fixture Alpha tools"}).getByRole("button",{name:"PM2",exact:true}).click();
  const manager=page.getByRole("region",{name:"PM2",exact:true});
  await manager.getByRole("button",{name:"Refresh",exact:true}).click();
  await expect(manager.getByRole("cell",{name:"online",exact:true})).toBeVisible();
  await manager.getByRole("button",{name:"Actions for web",exact:true}).click();await page.getByRole("menuitem",{name:"Logs",exact:true}).click();await expect(manager).toContainText("fixture log entry");
  const deployments=manager.getByRole("region",{name:"Deployments",exact:true});
- await deployments.getByRole("button",{name:"New workflow",exact:true}).click();
+ await deployments.getByRole("button",{name:"Edit",exact:true}).click();
  await deployments.getByRole("textbox",{name:"App name",exact:true}).fill("Website");
  for(const server of ["Fixture Alpha","Fixture Beta"]){await deployments.getByRole("button",{name:server,exact:true}).click();await deployments.getByRole("button",{name:"web · 0",exact:true}).click();}
  await deployments.getByRole("button",{name:"Save workflow",exact:true}).click();
@@ -4886,7 +4887,8 @@ test("PM2 saves a shared workflow, binds two servers and continues other project
  await expect(page.getByRole("region",{name:"Deployments",exact:true})).toContainText("Website");
 });
 
-test("PM2 restart requires approval and workflow save failures retain the draft",async({page},testInfo)=>{
+test("PM2 restart requires approval and workflow edit failures retain the draft",async({page},testInfo)=>{
+ await page.evaluate(()=>localStorage.setItem("__pm2Workflows",JSON.stringify({version:1,apps:[{id:"saved-website",name:"Website",steps:[{id:"pull",text:"git pull --ff-only",enabled:true}],targets:[]}]})));
  await page.getByRole("navigation",{name:"Fixture Alpha tools"}).getByRole("button",{name:"PM2",exact:true}).click();
  const manager=page.getByRole("region",{name:"PM2",exact:true});await manager.getByRole("button",{name:"Refresh",exact:true}).click();
  await manager.getByRole("button",{name:"Actions for web",exact:true}).click();await page.getByRole("menuitem",{name:"Restart",exact:true}).click();
@@ -4894,7 +4896,7 @@ test("PM2 restart requires approval and workflow save failures retain the draft"
  expect(await page.evaluate(()=>(window as any).__pm2Applied?.length??0)).toBe(0);
  await review.getByRole("button",{name:"Restart",exact:true}).click();
  await expect.poll(()=>page.evaluate(()=>(window as any).__pm2Applied?.length??0)).toBe(1);
- const deployments=manager.getByRole("region",{name:"Deployments",exact:true});await deployments.getByRole("button",{name:"New workflow",exact:true}).click();
+ const deployments=manager.getByRole("region",{name:"Deployments",exact:true});await deployments.getByRole("button",{name:"Edit",exact:true}).click();
  await deployments.getByRole("textbox",{name:"App name",exact:true}).fill("Unsaved website");
  await deployments.getByRole("button",{name:"Fixture Alpha",exact:true}).click();await deployments.getByRole("button",{name:"web · 0",exact:true}).click();
  await page.evaluate(()=>{(window as any).__pm2SaveFailure=true;});await deployments.getByRole("button",{name:"Save workflow",exact:true}).click();
@@ -5211,4 +5213,72 @@ test("browser tabs connection buttons show state and primary Connect opens only 
   await page.clock.fastForward(500);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(await page.evaluate(()=>(window as any).__calls.filter((c:any)=>c.cmd==="ssh_inspect").length)).toBe(1);
+});
+
+
+test("PM2 consoles close pending logs and open selected project directories in terminal tabs",async({page})=>{
+  await page.evaluate(()=>{(window as any).__pm2Extra=true;});
+  const nav=page.getByRole("navigation",{name:"Fixture Alpha tools",exact:true});
+  await nav.getByRole("button",{name:"PM2",exact:true}).click();
+  const pm2=page.getByRole("region",{name:"PM2",exact:true});
+  await expect(pm2.getByRole("button",{name:"New workflow",exact:true})).toHaveCount(0);
+  await pm2.getByRole("button",{name:"Actions for web",exact:true}).click();
+  await page.getByRole("menuitem",{name:"Logs",exact:true}).click();
+  const logs=pm2.getByRole("region",{name:"PM2 process logs",exact:true});
+  await expect(logs).toContainText("fixture log entry");
+  expect((await logs.locator("pre").boundingBox())!.height).toBeGreaterThanOrEqual(900);
+  await logs.getByRole("button",{name:"Close logs",exact:true}).click();
+  await expect(logs).toHaveCount(0);
+  await page.evaluate(()=>{(window as any).__holdPm2Logs=true;});
+  await pm2.getByRole("button",{name:"Actions for web",exact:true}).click();
+  await page.getByRole("menuitem",{name:"Logs",exact:true}).click();
+  await expect(logs).toContainText("Loading logs");
+  await logs.getByRole("button",{name:"Close logs",exact:true}).click();
+  await page.evaluate(()=>(window as any).__releasePm2Logs());
+  await expect(logs).toHaveCount(0);
+  await pm2.getByRole("checkbox",{name:"web",exact:true}).check();
+  await pm2.getByRole("checkbox",{name:"api",exact:true}).check();
+  await pm2.getByRole("button",{name:"Open in Terminal",exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>(window as any).__calls.filter((c:any)=>c.cmd==="ssh_terminal_open").map((c:any)=>c.cwd))).toEqual(["/home/tester","/home/tester/api"]);
+  await expect(page.getByRole("tab",{name:"Terminal",exact:true})).toBeVisible();
+  await expect(page.getByText("api",{exact:true}).filter({visible:true}).first()).toBeVisible();
+  const tab=page.getByRole("tab",{name:"Terminal",exact:true});
+  expect(await tab.evaluate(el=>parseFloat(getComputedStyle(el).borderBottomLeftRadius))).toBeGreaterThan(0);
+  await nav.getByRole("button",{name:"PM2",exact:true}).click();
+  await nav.getByRole("button",{name:"Terminal",exact:true}).click();
+  expect(await page.evaluate(()=>(window as any).__calls.filter((c:any)=>c.cmd==="ssh_terminal_open").length)).toBe(2);
+});
+
+test("Docker consoles open below the row with copyable database URLs and private client parameters",async({page,context},testInfo)=>{
+  await context.grantPermissions(["clipboard-read","clipboard-write"]);
+  await page.getByRole("navigation",{name:"Fixture Alpha tools"}).getByRole("button",{name:"Docker",exact:true}).click();
+  const docker=page.getByRole("region",{name:"Fixture Alpha Docker",exact:true});
+  await docker.getByRole("button",{name:"Open terminal for web",exact:true}).click();
+  const consoleView=docker.getByRole("region",{name:"web console",exact:true});
+  await expect(consoleView.getByRole("textbox",{name:"Fixture Alpha interactive terminal",exact:true})).toBeVisible();
+  const box=(await consoleView.boundingBox())!;
+  const row=(await docker.getByRole("button",{name:"web",exact:true}).locator("xpath=ancestor::tr").boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(row.y+row.height-1);
+  expect(box.width).toBeGreaterThanOrEqual(row.width-2);
+  expect(box.height).toBeGreaterThanOrEqual(675);
+  await docker.getByRole("button",{name:"Open database for web",exact:true}).click();
+  await consoleView.getByRole("textbox",{name:"Console database username",exact:true}).fill("app@user");
+  await consoleView.getByRole("textbox",{name:"Console database name",exact:true}).fill("app/db");
+  await consoleView.getByLabel("Connection URL password",{exact:true}).fill("fixture:p@ss");
+  await expect(consoleView.getByLabel("Database connection URL",{exact:true})).toHaveAttribute("type","password");
+  await consoleView.getByRole("button",{name:"Copy connection URL",exact:true}).click();
+  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe("postgresql://app%40user:fixture%3Ap%40ss@web:5432/app%2Fdb");
+  await consoleView.getByRole("button",{name:"Open psql terminal",exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>(window as any).__calls.filter((c:any)=>c.cmd==="ssh_terminal_open").at(-1).database)).toEqual({engine:"postgres",username:"app@user",database:"app/db",authDatabase:"admin"});
+  expect(await page.evaluate(()=>JSON.stringify({calls:(window as any).__calls,storage:{...localStorage}}))).not.toContain("fixture:p@ss");
+  await page.getByRole("navigation",{name:"Fixture Alpha tools"}).getByRole("button",{name:"PM2",exact:true}).click();
+  await page.getByRole("navigation",{name:"Fixture Alpha tools"}).getByRole("button",{name:"Docker",exact:true}).click();
+  await expect(consoleView.getByLabel("Connection URL password",{exact:true})).toHaveValue("");
+  await consoleView.scrollIntoViewIfNeeded();
+  await page.screenshot({path:testInfo.outputPath("docker-inline-console.png")});
+  await page.setViewportSize({width:720,height:900});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await consoleView.getByRole("button",{name:"Close web console",exact:true}).click();
+  await page.getByRole("dialog").getByRole("button",{name:"Close console",exact:true}).click();
+  await expect(consoleView).toHaveCount(0);
 });

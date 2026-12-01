@@ -1,5 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { Ellipsis, RefreshCw } from "lucide-react";
+import { Ellipsis, RefreshCw, Terminal, X } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -22,6 +22,7 @@ import { ProjectCommandRunner, ProjectMenu } from "./pm2-project-actions";
 import { usePm2Runs } from "./pm2-run-panel";
 import { ProjectEnv } from "./project-env";
 
+import type { TerminalOpenRequest } from "./streams";
 import { statusBadge } from "./structured-report";
 
 interface Process {
@@ -40,11 +41,13 @@ export function RemotePm2({
   connected,
   active = true,
   onNavigate,
+  onOpenTerminal,
 }: {
   profile: ServerProfile;
   connected: boolean;
   active?: boolean;
   onNavigate?: (tool: ToolId) => void;
+  onOpenTerminal?: (requests: TerminalOpenRequest[]) => void;
 }) {
   const { connectionId } = useConfiguration();
   const folderId = useId();
@@ -83,6 +86,8 @@ export function RemotePm2({
   const [restartTargets, setRestartTargets] = useState<Process[]>([]);
   const [checked, setChecked] = useState<number[]>([]);
   const [output, setOutput] = useState("");
+  const [logTitle, setLogTitle] = useState("");
+  const logRequest = useRef(0);
   const source = {
     profileId: profile.id,
     profileRevision: profile.revision,
@@ -143,6 +148,9 @@ export function RemotePm2({
     setRestarted([]);
     void profile.revision;
     void profile.id;
+    logRequest.current++;
+    setOutput("");
+    setLogTitle("");
     setEnvProject(null);
     setSelected(null);
     setReview(null);
@@ -167,15 +175,19 @@ export function RemotePm2({
   }, [active, connected, connectionId, refresh]);
 
   async function logs(process: Process) {
+    const request = ++logRequest.current;
+    setLogTitle(process.name);
+    setOutput("Loading logs…");
     setError("");
     try {
       const result = await invoke<{ logs: string }>("ssh_pm2_status", {
         ...source,
         process: process.id,
       });
-      setOutput(result.logs || "No recent logs.");
+      if (request === logRequest.current)
+        setOutput(result.logs || "No recent logs.");
     } catch (e) {
-      setError(safeError(e));
+      if (request === logRequest.current) setError(safeError(e));
     }
   }
   async function browse(path: string) {
@@ -254,6 +266,8 @@ export function RemotePm2({
     const id = review;
     setReview(null);
     setBusy(true);
+    logRequest.current++;
+    setLogTitle("");
     setOutput("");
     const channel = new Channel<Record<string, unknown>>();
     channel.onmessage = (e) =>
@@ -288,6 +302,32 @@ export function RemotePm2({
             onClick={() => setNewAppOpen(true)}
           >
             Deploy new app
+          </Button>
+          <Button
+            variant="outline"
+            disabled={busy || !connected || !checked.length || !onOpenTerminal}
+            onClick={() => {
+              const processes = rows.filter((p) => checked.includes(p.id));
+              if (
+                processes.length > 12 ||
+                processes.some((p) => !p.folder?.startsWith("/"))
+              ) {
+                setError(
+                  "Select up to 12 processes with absolute project directories. Refresh PM2 if a directory is missing.",
+                );
+                return;
+              }
+              onOpenTerminal?.(
+                processes.map((p) => ({
+                  id: crypto.randomUUID(),
+                  title: p.name,
+                  cwd: p.folder,
+                })),
+              );
+            }}
+          >
+            <Terminal />
+            Open in Terminal
           </Button>
           <Menu>
             <MenuTrigger
@@ -571,9 +611,31 @@ export function RemotePm2({
       />
       {runs.panel}
       {output && (
-        <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded-md border p-3 text-xs">
-          {output}
-        </pre>
+        <section
+          aria-label="PM2 process logs"
+          className="space-y-2 rounded-lg border p-3"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-sm font-medium">
+              {logTitle ? `${logTitle} · Logs` : "Command output"}
+            </h2>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Close logs"
+              onClick={() => {
+                logRequest.current++;
+                setOutput("");
+                setLogTitle("");
+              }}
+            >
+              <X />
+            </Button>
+          </div>
+          <pre className="h-dvh min-h-[32rem] overflow-auto whitespace-pre-wrap font-mono text-xs">
+            {output}
+          </pre>
+        </section>
       )}
     </section>
   );

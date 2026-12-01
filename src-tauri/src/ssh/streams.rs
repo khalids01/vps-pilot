@@ -403,6 +403,99 @@ mod prompt_tests {
         );
     }
 }
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DatabaseShell {
+    engine: String,
+    username: String,
+    database: String,
+    auth_database: String,
+}
+fn terminal_launch_command(
+    container: Option<&str>,
+    cwd: Option<&str>,
+    database: Option<&DatabaseShell>,
+) -> Result<Option<String>, String> {
+    if container.is_some() && cwd.is_some() || database.is_some() && container.is_none() {
+        return Err("Choose a server directory or a container database terminal.".into());
+    }
+    if let Some(container) = container {
+        let container = docker::id(container)?;
+        let client = if let Some(db) = database {
+            for value in [&db.username, &db.database, &db.auth_database] {
+                if value.len() > 256 || value.chars().any(char::is_control) {
+                    return Err("Invalid database terminal parameter.".into());
+                }
+            }
+            let user = docker::quoted(&db.username);
+            let name = docker::quoted(&db.database);
+            match db.engine.as_str() {
+                "postgres" if !db.username.is_empty() && !db.database.is_empty() => {
+                    let mut uri = url::Url::parse("postgresql://127.0.0.1:5432/")
+                        .map_err(|_| "Invalid database terminal.")?;
+                    uri.path_segments_mut()
+                        .map_err(|_| "Invalid database name.")?
+                        .push(&db.database);
+                    format!("psql -X --host=127.0.0.1 --port=5432 --username={user} --dbname={} --password", docker::quoted(uri.as_str()))
+                }
+                "mysql" | "mariadb" if !db.username.is_empty() => format!(
+                    "{} --host=127.0.0.1 --port=3306 --user={user} {} --password",
+                    if db.engine == "mysql" {
+                        "mysql"
+                    } else {
+                        "mariadb"
+                    },
+                    if db.database.is_empty() {
+                        String::new()
+                    } else {
+                        format!("--database={name}")
+                    }
+                ),
+                "mongodb" => {
+                    let mut uri = url::Url::parse("mongodb://127.0.0.1:27017/")
+                        .map_err(|_| "Invalid database terminal.")?;
+                    uri.path_segments_mut()
+                        .map_err(|_| "Invalid database name.")?
+                        .push(&db.database);
+                    format!(
+                        "mongosh {}{}",
+                        docker::quoted(uri.as_str()),
+                        if db.username.is_empty() {
+                            String::new()
+                        } else {
+                            format!(
+                                " --username={user} --authenticationDatabase={} --password",
+                                docker::quoted(&db.auth_database)
+                            )
+                        }
+                    )
+                }
+                _ => {
+                    return Err(
+                        "Choose a supported database client and required connection fields.".into(),
+                    )
+                }
+            }
+        } else {
+            "/bin/sh".into()
+        };
+        return Ok(Some(format!("docker exec -it -- {container} {client}")));
+    }
+    if let Some(cwd) = cwd {
+        if cwd.len() > 4096
+            || !cwd.starts_with('/')
+            || cwd.chars().any(char::is_control)
+            || cwd.split('/').any(|part| part == "..")
+        {
+            return Err("Choose an absolute project directory without parent traversal.".into());
+        }
+        return Ok(Some(format!(
+            "cd -- {} && exec \"${{SHELL:-/bin/sh}}\" -l",
+            docker::quoted(cwd)
+        )));
+    }
+    Ok(None)
+}
 #[tauri::command]
 pub async fn ssh_terminal_open(
     service: tauri::State<'_, SshService>,
@@ -410,10 +503,13 @@ pub async fn ssh_terminal_open(
     cols: u32,
     rows: u32,
     container: Option<String>,
+    cwd: Option<String>,
+    database: Option<DatabaseShell>,
     output: IpcChannel<StreamEvent>,
 ) -> Result<String, String> {
     dimensions(cols, rows)?;
-    let command = if let Some(container) = container {
+    let command = terminal_launch_command(container.as_deref(), cwd.as_deref(), database.as_ref())?;
+    if let Some(container) = container {
         let container = docker::id(&container)?;
         let runtime = service.runtime.lock().await;
         let running = services::collect(
@@ -427,10 +523,7 @@ pub async fn ssh_terminal_open(
         if running.trim() != "true" {
             return Err("The container is not running. Refresh its state.".into());
         }
-        Some(format!("docker exec -it -- {container} /bin/sh"))
-    } else {
-        None
-    };
+    }
     service
         .start_stream(
             &profile_id,
@@ -485,4 +578,52 @@ pub async fn ssh_stream_close(
     id: String,
 ) -> Result<(), String> {
     service.close_stream(&profile_id, &id).await
+}
+
+#[cfg(test)]
+mod terminal_launch_tests {
+    use super::*;
+    #[test]
+    fn directory_launch_quotes_shell_metacharacters_and_rejects_traversal() {
+        let command = terminal_launch_command(None, Some("/srv/app's $(touch nope)"), None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            command,
+            "cd -- '/srv/app'\\''s $(touch nope)' && exec \"${SHELL:-/bin/sh}\" -l"
+        );
+        for path in ["relative", "/srv/../private", "/srv/app\nother"] {
+            assert!(terminal_launch_command(None, Some(path), None).is_err());
+        }
+        assert_eq!(terminal_launch_command(None, None, None).unwrap(), None);
+    }
+    #[test]
+    fn database_clients_are_local_and_passwords_are_not_accepted() {
+        let container = "a".repeat(64);
+        let mut db = DatabaseShell {
+            engine: "postgres".into(),
+            username: "app'$(nope)".into(),
+            database: "host=evil/db?x#y".into(),
+            auth_database: "admin".into(),
+        };
+        let command = terminal_launch_command(Some(&container), None, Some(&db))
+            .unwrap()
+            .unwrap();
+        assert!(command.contains("postgresql://127.0.0.1:5432/host=evil%2Fdb%3Fx%23y"));
+        assert!(command.contains("--username='app'\\''$(nope)'"));
+        assert!(command.ends_with("--password"));
+        assert!(terminal_launch_command(None, None, Some(&db)).is_err());
+        assert!(terminal_launch_command(Some(&container), Some("/srv"), None).is_err());
+        assert!(terminal_launch_command(Some("invalid"), None, None).is_err());
+        for engine in ["mysql", "mariadb", "mongodb"] {
+            db.engine = engine.into();
+            assert!(terminal_launch_command(Some(&container), None, Some(&db))
+                .unwrap()
+                .unwrap()
+                .ends_with("--password"));
+        }
+        db.engine = "sh".into();
+        assert!(terminal_launch_command(Some(&container), None, Some(&db)).is_err());
+        assert!(serde_json::from_value::<DatabaseShell>(serde_json::json!({"engine":"postgres","username":"app","database":"db","authDatabase":"admin","password":"not-allowed"})).is_err());
+    }
 }

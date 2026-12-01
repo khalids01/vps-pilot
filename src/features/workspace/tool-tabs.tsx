@@ -92,7 +92,7 @@ function ToolTab({
       <ContextMenu>
         <ContextMenuTrigger
           render={<div />}
-          className={`flex items-center rounded-t-lg border border-b-0 ${selected === id ? "border-border bg-accent text-primary" : "border-transparent text-muted-foreground hover:bg-accent/40"} ${marked ? "ring-1 ring-inset ring-primary/60" : ""}`}
+          className={`flex items-center rounded-lg border ${selected === id ? "border-border bg-accent text-primary" : "border-transparent text-muted-foreground hover:bg-accent/40"} ${marked ? "ring-1 ring-inset ring-primary/60" : ""}`}
         >
           <button
             ref={handleRef}
@@ -107,7 +107,7 @@ function ToolTab({
                 : -1
             }
             onClick={(event) => onChoose(event.shiftKey)}
-            className="cursor-grab touch-none select-none rounded-tl-lg px-3 py-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing"
+            className="cursor-grab touch-none select-none rounded-lg px-3 py-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing"
           >
             {labels[id]}
           </button>

@@ -17,6 +17,18 @@ export type InspectionKind =
   | "firewall"
   | "network"
   | "processes";
+export interface DatabaseShell {
+  engine: "postgres" | "mysql" | "mariadb" | "mongodb";
+  username: string;
+  database: string;
+  authDatabase: string;
+}
+export interface TerminalOpenRequest {
+  id: string;
+  title: string;
+  cwd?: string;
+  database?: DatabaseShell;
+}
 export const streamApi = {
   describeMonitor: () => invoke<string>("ssh_monitor_describe"),
   monitor: (
@@ -40,6 +52,8 @@ export const streamApi = {
     rows: number,
     receive: (event: StreamEvent) => void,
     container?: string,
+    cwd?: string,
+    database?: DatabaseShell,
   ) => {
     const output = new Channel<StreamEvent>();
     output.onmessage = receive;
@@ -48,6 +62,8 @@ export const streamApi = {
       cols,
       rows,
       container: container ?? null,
+      cwd: cwd ?? null,
+      database: database ?? null,
       output,
     });
   },

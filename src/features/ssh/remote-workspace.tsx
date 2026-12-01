@@ -54,6 +54,7 @@ import { RemotePm2 } from "./remote-pm2";
 import { RemoteProxy } from "./remote-proxy";
 import { ServerInfo } from "./server-info";
 import { SshConnections } from "./ssh-connections";
+import type { TerminalOpenRequest } from "./streams";
 
 const ConfigurationWorkspace = lazy(() =>
   import("./configuration-workspace").then((module) => ({
@@ -215,6 +216,9 @@ function RemoteWorkspaceContent({
   const ratioRef = useRef(ratio);
   ratioRef.current = ratio;
   const toolArea = useRef<HTMLElement | null>(null);
+  const [terminalRequests, setTerminalRequests] = useState<
+    TerminalOpenRequest[]
+  >([]);
   const [visited, setVisited] = useState<ToolId[]>([selectedTool]);
   const activePair = pair?.includes(selectedTool) ? pair : null;
   const visibleTools: ToolId[] = activePair ?? [selectedTool];
@@ -267,6 +271,10 @@ function RemoteWorkspaceContent({
   const [disconnectError, setDisconnectError] = useState("");
   const request = useRef(0);
   const connected = status?.status === "connected";
+  useEffect(() => {
+    void status?.connectionId;
+    setTerminalRequests([]);
+  }, [status?.connectionId]);
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: statusQueryKey });
   async function cancel() {
@@ -340,7 +348,16 @@ function RemoteWorkspaceContent({
       case "terminal":
         return (
           <Suspense fallback={<p>Loading terminal workspace…</p>}>
-            <RemoteTerminal profile={profile} connected={connected} />
+            <RemoteTerminal
+              profile={profile}
+              connected={connected}
+              requests={terminalRequests}
+              onRequestsHandled={(ids) =>
+                setTerminalRequests((old) =>
+                  old.filter((item) => !ids.includes(item.id)),
+                )
+              }
+            />
           </Suspense>
         );
       case "proxy":
@@ -358,6 +375,10 @@ function RemoteWorkspaceContent({
             connected={connected}
             active={visible}
             onNavigate={onSelectTool}
+            onOpenTerminal={(requests) => {
+              setTerminalRequests((old) => [...old, ...requests]);
+              openTab("terminal");
+            }}
           />
         );
       case "files":

@@ -30,7 +30,11 @@ import {
 } from "@/features/terminal/sample-panel";
 import { TerminalView } from "@/features/terminal/terminal-view";
 import { type ServerProfile, safeError } from "./api";
-import { streamApi } from "./streams";
+import {
+  type DatabaseShell,
+  streamApi,
+  type TerminalOpenRequest,
+} from "./streams";
 import "dockview-react/dist/styles/dockview.css";
 import "@xterm/xterm/css/xterm.css";
 import "@/features/terminal/terminal.css";
@@ -53,7 +57,13 @@ function SessionTab({ api }: IDockviewPanelHeaderProps) {
 function LivePanel({
   api,
   params,
-}: IDockviewPanelProps<{ serverId: string; kind: "shell"; start?: boolean }>) {
+}: IDockviewPanelProps<{
+  serverId: string;
+  kind: "shell";
+  start?: boolean;
+  cwd?: string;
+  database?: DatabaseShell;
+}>) {
   const context = useContext(ServerContext);
   const profile = context?.profile;
   const serverId = profile?.id;
@@ -149,6 +159,8 @@ function LivePanel({
             }
           },
           context?.container,
+          params.cwd,
+          params.database,
         );
       })
       .then((opened) => {
@@ -210,7 +222,15 @@ function LivePanel({
       terminal.dispose();
       if (id) void streamApi.close(serverId, id).catch(() => {});
     };
-  }, [api, serverId, params.serverId, requested, context?.container]);
+  }, [
+    api,
+    serverId,
+    params.serverId,
+    requested,
+    context?.container,
+    params.cwd,
+    params.database,
+  ]);
   if (!requested)
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
@@ -251,10 +271,16 @@ export function RemoteTerminal({
   profile,
   connected,
   container,
+  requests = [],
+  onRequestsHandled,
+  autoStart = true,
 }: {
   profile: ServerProfile;
   connected: boolean;
   container?: string;
+  requests?: TerminalOpenRequest[];
+  onRequestsHandled?: (ids: string[]) => void;
+  autoStart?: boolean;
 }) {
   const [api, setApi] = useState<DockviewApi | null>(null);
   const [count, setCount] = useState(0);
@@ -285,6 +311,46 @@ export function RemoteTerminal({
     const listener = api.onDidLayoutChange(update);
     return () => listener.dispose();
   }, [api, profile.id, container]);
+  const consumed = useRef(new Set<string>());
+  useEffect(() => {
+    if (!api) return;
+    if (!connected) {
+      if (requests.length)
+        onRequestsHandled?.(requests.map((request) => request.id));
+      return;
+    }
+    const pending = requests.filter(
+      (request) => !consumed.current.has(request.id),
+    );
+    if (!pending.length) return;
+    for (const request of pending) consumed.current.add(request.id);
+    if (pending.length > 12 - api.panels.length) {
+      setNotice(
+        `This batch needs ${pending.length} terminal slots; ${12 - api.panels.length} are available. Close sessions and choose Open in Terminal again.`,
+      );
+    } else {
+      for (const request of pending)
+        api.addPanel({
+          id: request.id,
+          title: request.title,
+          component: "terminal",
+          tabComponent: "session",
+          params: {
+            serverId: profile.id,
+            kind: "shell",
+            start: true,
+            cwd: request.cwd,
+            database: request.database,
+          },
+          renderer: "always",
+          position: api.activePanel
+            ? { referencePanel: api.activePanel.id, direction: "within" }
+            : undefined,
+        });
+      setCount(api.panels.length);
+    }
+    onRequestsHandled?.(pending.map((request) => request.id));
+  }, [api, connected, requests, profile.id, onRequestsHandled]);
   function add(direction?: "right" | "below") {
     if (!api || !connected || api.panels.length >= 12) return;
     const active = api.activePanel;
@@ -394,7 +460,7 @@ export function RemoteTerminal({
                 const saved = container
                   ? { notice: null, layout: null }
                   : readLayout(profile.id, "remote");
-                if (container)
+                if (container && autoStart)
                   api.addPanel({
                     id: crypto.randomUUID(),
                     title: "Container shell",

@@ -1,5 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -20,6 +20,8 @@ import {
 import { Tooltip } from "@/components/ui/tooltip";
 import { type ServerProfile, safeError } from "./api";
 import { useCommandActivity } from "./command-activity";
+import { ContainerConsole } from "./container-console";
+import { detectDatabase } from "./database-connection";
 import { DockerDatabases } from "./docker-databases";
 import {
   DockerLifecycle,
@@ -34,7 +36,6 @@ import {
   uniqueContainers,
 } from "./docker-view";
 import { RemoteInspection } from "./remote-inspection";
-import { RemoteTerminal } from "./remote-terminal";
 import { type StreamEvent, streamApi } from "./streams";
 
 interface Detail {
@@ -94,8 +95,20 @@ export function RemoteDocker({
     [logState, setLogState] = useState(""),
     [logTarget, setLogTarget] = useState<string | null>(null),
     [logPlan, setLogPlan] = useState<Plan | null>(null);
-  const [terminals, setTerminals] = useState<string[]>([]),
-    [activeTerminal, setActiveTerminal] = useState<string | null>(null);
+  const [inlineConsoles, setInlineConsoles] = useState<
+    Record<string, { mode: "shell" | "database"; requestKey: string }>
+  >({});
+  function openInline(id: string, mode: "shell" | "database") {
+    if (!inlineConsoles[id] && Object.keys(inlineConsoles).length >= 4) {
+      setError("Close a container console before opening another (maximum 4).");
+      return;
+    }
+    setPanelOpen(false);
+    setInlineConsoles((old) => ({
+      ...old,
+      [id]: { mode, requestKey: crypto.randomUUID() },
+    }));
+  }
   const selectedButton = useRef<HTMLButtonElement | null>(null);
   const detailHeading = useRef<HTMLHeadingElement | null>(null);
   const closePanel = () => {
@@ -335,7 +348,7 @@ export function RemoteDocker({
           Refresh containers
         </Button>
       </div>
-      {(detail || logs || terminals.length > 0) && !panelOpen && (
+      {(detail || logs) && !panelOpen && (
         <Button
           variant="outline"
           size="sm"
@@ -525,106 +538,170 @@ export function RemoteDocker({
                       </tr>
                     </thead>
                     <tbody>
-                      {visible.map((c) => {
+                      {containers.map((c) => {
                         const ports = portLabels(c.ports);
                         const bindings = ports.published.length
                           ? ports.published
                           : ports.internal;
                         return (
-                          <tr
-                            key={c.id}
-                            aria-selected={detail?.id === c.id && panelOpen}
-                            className={
-                              "border-t hover:bg-muted/30 " +
-                              (detail?.id === c.id && panelOpen
-                                ? "bg-muted/40"
-                                : "")
-                            }
-                          >
-                            <td className="min-w-0 p-4">
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                className="h-auto max-w-full justify-start p-0 text-left"
-                                aria-label={c.name}
-                                disabled={busy || !connected}
-                                onClick={(event) => {
-                                  selectedButton.current = event.currentTarget;
-                                  setPanelOpen(true);
-                                  setActiveTerminal(
-                                    terminals.includes(c.id) ? c.id : null,
-                                  );
-                                  setDetailTab("Overview");
-                                  if (detail?.id !== c.id) {
-                                    setStats(null);
-                                    setDetail(null);
-                                  }
-                                  void load<Detail>("details", c.id, (rows) =>
-                                    setDetail(rows[0] ?? null),
-                                  );
-                                }}
-                              >
-                                <Tooltip content={c.name}>
-                                  <span className="block truncate">
-                                    {c.name}
+                          <Fragment key={c.id}>
+                            <tr
+                              hidden={!visible.some((row) => row.id === c.id)}
+                              aria-selected={detail?.id === c.id && panelOpen}
+                              className={
+                                "border-t hover:bg-muted/30 " +
+                                (detail?.id === c.id && panelOpen
+                                  ? "bg-muted/40"
+                                  : "")
+                              }
+                            >
+                              <td className="min-w-0 p-4">
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  className="h-auto max-w-full justify-start p-0 text-left"
+                                  aria-label={c.name}
+                                  disabled={busy || !connected}
+                                  onClick={(event) => {
+                                    selectedButton.current =
+                                      event.currentTarget;
+                                    setPanelOpen(true);
+                                    setDetailTab("Overview");
+                                    if (detail?.id !== c.id) {
+                                      setStats(null);
+                                      setDetail(null);
+                                    }
+                                    void load<Detail>("details", c.id, (rows) =>
+                                      setDetail(rows[0] ?? null),
+                                    );
+                                  }}
+                                >
+                                  <Tooltip content={c.name}>
+                                    <span className="block truncate">
+                                      {c.name}
+                                    </span>
+                                  </Tooltip>
+                                </Button>
+                                <p className="mt-1 truncate text-xs text-muted-foreground">
+                                  {c.project || "Standalone"}
+                                  {c.service ? ` / ${c.service}` : ""}
+                                </p>
+                                <div className="mt-2 flex flex-wrap gap-1">
+                                  <Button
+                                    size="xs"
+                                    variant="outline"
+                                    disabled={
+                                      !connected || c.state !== "running"
+                                    }
+                                    onClick={() => openInline(c.id, "shell")}
+                                    aria-label={`Open terminal for ${c.name}`}
+                                  >
+                                    Terminal
+                                  </Button>
+                                  <Button
+                                    size="xs"
+                                    variant="ghost"
+                                    disabled={
+                                      !connected || c.state !== "running"
+                                    }
+                                    onClick={() => openInline(c.id, "database")}
+                                    aria-label={`Open database for ${c.name}`}
+                                  >
+                                    {detectDatabase(c.image) === "postgres"
+                                      ? "psql"
+                                      : detectDatabase(c.image) === "mongodb"
+                                        ? "mongosh"
+                                        : detectDatabase(c.image) === "mysql" ||
+                                            detectDatabase(c.image) ===
+                                              "mariadb"
+                                          ? "mysql"
+                                          : "Database"}
+                                  </Button>
+                                </div>
+                              </td>
+                              <td className="p-4">
+                                <Tooltip content={c.status || c.state}>
+                                  <span
+                                    className={
+                                      "inline-flex rounded-md px-2 py-1 text-xs " +
+                                      (c.state === "running"
+                                        ? "bg-primary/10 text-primary"
+                                        : "bg-muted text-muted-foreground")
+                                    }
+                                  >
+                                    {c.state}
                                   </span>
                                 </Tooltip>
-                              </Button>
-                              <p className="mt-1 truncate text-xs text-muted-foreground">
-                                {c.project || "Standalone"}
-                                {c.service ? ` / ${c.service}` : ""}
-                              </p>
-                            </td>
-                            <td className="p-4">
-                              <Tooltip content={c.status || c.state}>
-                                <span
-                                  className={
-                                    "inline-flex rounded-md px-2 py-1 text-xs " +
-                                    (c.state === "running"
-                                      ? "bg-primary/10 text-primary"
-                                      : "bg-muted text-muted-foreground")
-                                  }
+                                {c.status.includes("(healthy)") ? (
+                                  <span className="mt-1 block text-xs text-muted-foreground">
+                                    Healthy
+                                  </span>
+                                ) : c.status.includes("(unhealthy)") ? (
+                                  <span className="mt-1 block text-xs text-destructive">
+                                    Unhealthy
+                                  </span>
+                                ) : null}
+                              </td>
+                              <td className="p-4">
+                                <Tooltip content={c.image}>
+                                  <span className="block truncate text-xs">
+                                    {imageLabel(c.image)}
+                                  </span>
+                                </Tooltip>
+                              </td>
+                              <td className="p-4">
+                                <Tooltip
+                                  content={c.ports || "No ports configured"}
                                 >
-                                  {c.state}
-                                </span>
-                              </Tooltip>
-                              {c.status.includes("(healthy)") ? (
-                                <span className="mt-1 block text-xs text-muted-foreground">
-                                  Healthy
-                                </span>
-                              ) : c.status.includes("(unhealthy)") ? (
-                                <span className="mt-1 block text-xs text-destructive">
-                                  Unhealthy
-                                </span>
-                              ) : null}
-                            </td>
-                            <td className="p-4">
-                              <Tooltip content={c.image}>
-                                <span className="block truncate text-xs">
-                                  {imageLabel(c.image)}
-                                </span>
-                              </Tooltip>
-                            </td>
-                            <td className="p-4">
-                              <Tooltip
-                                content={c.ports || "No ports configured"}
+                                  <span className="block truncate text-xs">
+                                    {bindings.slice(0, 2).join(", ") || "None"}
+                                    {bindings.length > 2
+                                      ? ` +${bindings.length - 2}`
+                                      : ""}
+                                  </span>
+                                </Tooltip>
+                                {bindings.length > 0 && (
+                                  <span className="mt-1 block text-xs text-muted-foreground">
+                                    {ports.published.length
+                                      ? "Published on server"
+                                      : "Internal only"}
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                            {inlineConsoles[c.id] && (
+                              <tr
+                                hidden={!visible.some((row) => row.id === c.id)}
                               >
-                                <span className="block truncate text-xs">
-                                  {bindings.slice(0, 2).join(", ") || "None"}
-                                  {bindings.length > 2
-                                    ? ` +${bindings.length - 2}`
-                                    : ""}
-                                </span>
-                              </Tooltip>
-                              {bindings.length > 0 && (
-                                <span className="mt-1 block text-xs text-muted-foreground">
-                                  {ports.published.length
-                                    ? "Published on server"
-                                    : "Internal only"}
-                                </span>
-                              )}
-                            </td>
-                          </tr>
+                                <td
+                                  colSpan={4}
+                                  className="min-w-0 border-t bg-background/40"
+                                >
+                                  <ContainerConsole
+                                    profile={profile}
+                                    container={c}
+                                    connected={
+                                      connected && c.state === "running"
+                                    }
+                                    active={
+                                      active &&
+                                      section === "Containers" &&
+                                      visible.some((row) => row.id === c.id)
+                                    }
+                                    mode={inlineConsoles[c.id].mode}
+                                    requestKey={inlineConsoles[c.id].requestKey}
+                                    onClose={() =>
+                                      setInlineConsoles((old) => {
+                                        const next = { ...old };
+                                        delete next[c.id];
+                                        return next;
+                                      })
+                                    }
+                                  />
+                                </td>
+                              </tr>
+                            )}
+                          </Fragment>
                         );
                       })}
                     </tbody>
@@ -784,15 +861,12 @@ export function RemoteDocker({
                       disabled={
                         !connected ||
                         detail.status !== "running" ||
-                        (terminals.length >= 4 &&
-                          !terminals.includes(detail.id))
+                        (Object.keys(inlineConsoles).length >= 4 &&
+                          !inlineConsoles[detail.id])
                       }
                       onClick={() => {
-                        setTerminals((old) =>
-                          old.includes(detail.id) ? old : [...old, detail.id],
-                        );
-                        setActiveTerminal(detail.id);
-                        setDetailTab("Terminal");
+                        openInline(detail.id, "shell");
+                        setPanelOpen(false);
                       }}
                     >
                       Open container terminal
@@ -878,14 +952,12 @@ export function RemoteDocker({
                       disabled={
                         !connected ||
                         detail.status !== "running" ||
-                        (terminals.length >= 4 &&
-                          !terminals.includes(detail.id))
+                        (Object.keys(inlineConsoles).length >= 4 &&
+                          !inlineConsoles[detail.id])
                       }
                       onClick={() => {
-                        setTerminals((old) =>
-                          old.includes(detail.id) ? old : [...old, detail.id],
-                        );
-                        setActiveTerminal(detail.id);
+                        openInline(detail.id, "shell");
+                        setPanelOpen(false);
                       }}
                     >
                       Open container terminal
@@ -941,46 +1013,6 @@ export function RemoteDocker({
                       )
                       .join("\n") || "No matching output."}
                   </pre>
-                </section>
-              )}
-            </div>
-            <div
-              className={
-                detailTab === "Terminal" ? "min-w-0 px-5 pb-5" : "hidden"
-              }
-            >
-              {!!terminals.length && (
-                <section aria-label="Container terminals" className="space-y-3">
-                  <div className="flex flex-wrap gap-2">
-                    {terminals.map((id) => (
-                      <Button
-                        key={id}
-                        variant={activeTerminal === id ? "default" : "outline"}
-                        size="sm"
-                        onClick={() => setActiveTerminal(id)}
-                      >
-                        Shell:{" "}
-                        {containers?.find((c) => c.id === id)?.name ??
-                          id.slice(0, 12)}
-                      </Button>
-                    ))}
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    Interactive /bin/sh as the container's configured user.
-                    Commands can modify application data.
-                  </p>
-                  {terminals.map((id) => (
-                    <div
-                      key={id}
-                      className={activeTerminal === id ? "block" : "hidden"}
-                    >
-                      <RemoteTerminal
-                        profile={profile}
-                        connected={connected}
-                        container={id}
-                      />
-                    </div>
-                  ))}
                 </section>
               )}
             </div>
