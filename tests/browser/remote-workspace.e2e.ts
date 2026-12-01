@@ -5247,6 +5247,12 @@ test("PM2 consoles close pending logs and open selected project directories in t
   await nav.getByRole("button",{name:"PM2",exact:true}).click();
   await nav.getByRole("button",{name:"Terminal",exact:true}).click();
   expect(await page.evaluate(()=>(window as any).__calls.filter((c:any)=>c.cmd==="ssh_terminal_open").length)).toBe(2);
+  await page.reload();
+  await page.getByRole("navigation",{name:"Fixture Alpha tools",exact:true}).getByRole("button",{name:"Terminal",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Start shell on Fixture Alpha",exact:true})).toBeVisible();
+  await expect(page.locator(".dv-tabs-container").getByText("web",{exact:true})).toBeVisible();
+  await expect(page.locator(".dv-tabs-container").getByText("api",{exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>(window as any).__calls.filter((c:any)=>c.cmd==="ssh_terminal_open"))).toEqual([]);
 });
 
 test("Docker consoles open below the row with copyable database URLs and private client parameters",async({page,context},testInfo)=>{

@@ -331,7 +331,7 @@ export function RemoteTerminal({
     } else {
       for (const request of pending)
         api.addPanel({
-          id: request.id,
+          id: `${profile.id}:${request.id}`,
           title: request.title,
           component: "terminal",
           tabComponent: "session",
