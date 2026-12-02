@@ -327,7 +327,7 @@ test.beforeEach(async ({ page }) => {
         unregisterCallback: () => {},
         invoke: async (cmd: string, args: Record<string, any> = {}) => {
           // No credentials or user terminal input are retained by the mock.
-          calls.push({ cmd, profileId: args.profileId, ...(cmd==="app_save_document"?{key:args.key}:{}), ...(cmd.startsWith("app_setup_key")?{...(typeof args.fileName==="string"?{fileName:args.fileName}:{}),...(typeof args.keyId==="string"?{keyId:args.keyId}:{})}:{}), ...(cmd==="ssh_docker_query"?{query:args.query}:{}), ...(cmd==="ssh_terminal_open"?{container:args.container,cwd:args.cwd,database:args.database}:{}), ...(cmd === "ssh_monitor_start" ? {intervalSeconds: args.intervalSeconds} : {}), ...(cmd.startsWith("ssh_configuration_") ? {connectionId:args.connectionId, operationId:args.operationId, ...(args.snapshotId?{snapshotId:args.snapshotId}:{}), ...(args.reviewId?{reviewId:args.reviewId}:{}), ...(Array.isArray(args.selected)?{selected:args.selected}:{})} : {}), ...(cmd.startsWith("ssh_setup_") ? {connectionId:args.connectionId, ...(args.profileRevision?{profileRevision:args.profileRevision}:{}), ...(args.keyId?{keyId:args.keyId}:{}), ...(args.proofId?{proofId:args.proofId}:{}), ...(args.reviewId?{reviewId:args.reviewId}:{}), ...(args.alias?{alias:args.alias}:{}), ...(typeof args.username==="string"?{username:args.username}:{}), ...(typeof args.port==="number"?{port:args.port}:{})} : {}) });
+          calls.push({ cmd, profileId: args.profileId, ...(cmd==="app_save_document"?{key:args.key}:{}), ...(cmd.startsWith("app_setup_key")?{...(typeof args.fileName==="string"?{fileName:args.fileName}:{}),...(typeof args.keyId==="string"?{keyId:args.keyId}:{})}:{}), ...(cmd==="ssh_docker_query"?{query:args.query}:{}), ...(cmd==="ssh_pm2_status"?{git:!!args.git}:{}), ...(cmd==="ssh_terminal_open"?{container:args.container,cwd:args.cwd,database:args.database}:{}), ...(cmd === "ssh_monitor_start" ? {intervalSeconds: args.intervalSeconds} : {}), ...(cmd.startsWith("ssh_configuration_") ? {connectionId:args.connectionId, operationId:args.operationId, ...(args.snapshotId?{snapshotId:args.snapshotId}:{}), ...(args.reviewId?{reviewId:args.reviewId}:{}), ...(Array.isArray(args.selected)?{selected:args.selected}:{})} : {}), ...(cmd.startsWith("ssh_setup_") ? {connectionId:args.connectionId, ...(args.profileRevision?{profileRevision:args.profileRevision}:{}), ...(args.keyId?{keyId:args.keyId}:{}), ...(args.proofId?{proofId:args.proofId}:{}), ...(args.reviewId?{reviewId:args.reviewId}:{}), ...(args.alias?{alias:args.alias}:{}), ...(typeof args.username==="string"?{username:args.username}:{}), ...(typeof args.port==="number"?{port:args.port}:{})} : {}) });
           if(cmd==="ssh_project_env_read")return {path:args.path,content:(window as any).__envContent??"# keep\nAPI_URL=https://old.invalid\nTOKEN=fixture-env-secret\n",revision:String((window as any).__envRevision??1),size:80,permissions:33152};
           if(cmd==="ssh_project_env_review"){(window as any).__envDraft=args.content;return {token:"env-review",profileId:args.profileId,path:args.path,operation:"environment",bytes:args.content.length,backupPath:args.path+".backup",expiresInSeconds:120};}
           if(cmd==="ssh_file_commit"&&args.token==="env-review"){(window as any).__envContent=(window as any).__envDraft;(window as any).__envRevision=2;return {path:"/home/tester/.env",revision:"2",backupPath:"/home/tester/.backup"};}
@@ -360,6 +360,7 @@ test.beforeEach(async ({ page }) => {
             if((window as any).__pm2SaveFailure)throw new Error("Workflow save failed");
             localStorage.setItem("__pm2Workflows",args.value);return null;
           }
+          if(cmd==="ssh_pm2_status"&&args.git)return {processes:[{id:0,repository:0},{id:1,repository:1}],repositories:[{state:"ready",branch:"main",branches:5,ahead:1,behind:3,upstream:true,remoteFresh:true,changed:2,staged:0,modified:1,untracked:1,conflicts:0,files:[{name:"bun.lock",status:" M"},{name:"install.log",status:"??"}],partial:false,checkedAt:Date.now()},{state:"notRepository"}]};
           if(cmd==="ssh_pm2_status"&&(window as any).__pm2Missing)return {installed:false,processes:[]};
           if(cmd==="ssh_pm2_status"&&args.process!==undefined&&(window as any).__holdPm2Logs)return new Promise(resolve=>{(window as any).__releasePm2Logs=()=>resolve({logs:"late fixture log"});});
           if(cmd==="ssh_pm2_status")return args.process!==undefined?{logs:"fixture log entry"}:{installed:true,processes:[{id:0,name:"web",folder:"/home/tester",status:"online",cpu:1,memory:1048576,restarts:2,uptime:Date.now()-60000},...((window as any).__pm2Extra?[{id:1,name:"api",folder:"/home/tester/api",status:"online",cpu:1,memory:1048576,restarts:0,uptime:Date.now()-1000}]:[])]};
@@ -5287,4 +5288,49 @@ test("Docker consoles open below the row with copyable database URLs and private
   await consoleView.getByRole("button",{name:"Close web console",exact:true}).click();
   await page.getByRole("dialog").getByRole("button",{name:"Close console",exact:true}).click();
   await expect(consoleView).toHaveCount(0);
+});
+
+
+test("PM2 Git column shows compact icons and cached useful details without requests on hover",async({page},testInfo)=>{
+  await page.evaluate(()=>{(window as any).__pm2Extra=true;});
+  const nav=page.getByRole("navigation",{name:"Fixture Alpha tools",exact:true});
+  await nav.getByRole("button",{name:"PM2",exact:true}).click();
+  const pm2=page.getByRole("region",{name:"PM2",exact:true});
+  const status=pm2.getByRole("button",{name:/Git status for web: main/});
+  await expect(status).toHaveText("2");
+  const count=()=>page.evaluate(()=>(window as any).__calls.filter((c:any)=>c.cmd==="ssh_pm2_status"&&c.git).length);
+  expect(await count()).toBe(1);
+  await status.hover();await page.clock.runFor(500);
+  const details=page.getByRole("dialog",{name:"Git details for web",exact:true});
+  await expect(details).toContainText("5 local branches");
+  await expect(details).toContainText("3 behind · 1 ahead");
+  await expect(details).toContainText("1 modified · 1 untracked");
+  await expect(details).toContainText("bun.lock");
+  await page.screenshot({path:testInfo.outputPath("pm2-git-details.png")});
+  expect(await count()).toBe(1);
+  await page.keyboard.press("Escape");
+  await status.click();await expect(details).toBeVisible();await page.keyboard.press("Escape");
+  await pm2.getByRole("button",{name:/Git status for api: No Git repository/}).click();
+  await expect(page.getByRole("dialog",{name:"Git details for api",exact:true})).toContainText("No Git repository");
+  expect(await count()).toBe(1);
+  await page.keyboard.press("Escape");
+  await nav.getByRole("button",{name:"Overview",exact:true}).click();await nav.getByRole("button",{name:"PM2",exact:true}).click();
+  expect(await count()).toBe(1);
+  await pm2.getByRole("button",{name:"Refresh",exact:true}).click();
+  await expect.poll(count).toBe(2);
+  expect(await page.evaluate(()=>JSON.stringify({...localStorage}))).not.toContain("install.log");
+});
+
+test("Files grid uses filled icons, two-line names and compact selection without extra requests",async({page},testInfo)=>{
+  const files=await openFileManager(page);const grid=files.getByRole("grid",{name:"Remote files",exact:true});
+  await files.getByRole("button",{name:"Grid view",exact:true}).click();
+  const folder=grid.getByRole("button",{name:"assets",exact:true});
+  await expect(folder.locator("svg").first()).toHaveClass(/size-14/);
+  expect((await folder.locator("svg").first().boundingBox())!.height).toBe(56);
+  await files.getByRole("checkbox",{name:"Select assets",exact:true}).check();
+  await expect(grid.locator('[aria-selected="true"]')).toHaveCount(1);
+  await page.screenshot({path:testInfo.outputPath("files-grid-refined.png")});
+  await page.setViewportSize({width:720,height:900});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  expect(await page.evaluate(()=>(window as any).__calls.filter((c:any)=>c.cmd==="ssh_files_size").length)).toBe(0);
 });

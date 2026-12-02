@@ -18,6 +18,7 @@ import { useConfiguration } from "./configuration-context";
 import { filesApi, type RemoteDirectory } from "./files-api";
 import { NewAppDeployments } from "./new-app-deployments";
 import { Pm2Deployments } from "./pm2-deployments";
+import { type GitStatus, Pm2GitStatus } from "./pm2-git-status";
 import { ProjectCommandRunner, ProjectMenu } from "./pm2-project-actions";
 import { usePm2Runs } from "./pm2-run-panel";
 import { ProjectEnv } from "./project-env";
@@ -74,6 +75,11 @@ export function RemotePm2({
     if (!active) setEnvProject(null);
   }, [active]);
   const [rows, setRows] = useState<Process[]>([]);
+  const [gitStatuses, setGitStatuses] = useState<Record<number, GitStatus>>({});
+  const [gitLoading, setGitLoading] = useState(false);
+  const lastGitRead = useRef(0);
+  const gitInFlight = useRef(false);
+  const gitRequest = useRef(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<Process | null>(null);
@@ -95,55 +101,113 @@ export function RemotePm2({
   };
   const restartCounts = useRef(new Map<number, number>());
   const [restarted, setRestarted] = useState<number[]>([]);
-  const refresh = useCallback(async () => {
-    const seq = ++generation.current;
-    setBusy(true);
-    setError("");
-    try {
-      const result = await invoke<{ installed: boolean; processes: Process[] }>(
-        "ssh_pm2_status",
-        {
+  const refresh = useCallback(
+    async (forceGit = false) => {
+      const seq = ++generation.current;
+      setBusy(true);
+      setError("");
+      try {
+        const result = await invoke<{
+          installed: boolean;
+          processes: Process[];
+        }>("ssh_pm2_status", {
           profileId: profile.id,
           profileRevision: profile.revision,
           connectionId,
-        },
-      );
-      if (seq !== generation.current) return;
-      setRestarted(
-        result.processes
-          .filter((process) => {
-            const count = restartCounts.current.get(process.id);
-            return count !== undefined && process.restarts > count;
-          })
-          .map((process) => process.id),
-      );
-      const nextCounts = new Map(
-        result.processes.map((process) => [process.id, process.restarts]),
-      );
-      restartCounts.current = nextCounts;
-      setRows(result.processes);
-      setChecked((selection) => selection.filter((id) => nextCounts.has(id)));
-      setAvailability(
-        !result.installed
-          ? "missing"
-          : result.processes.length
-            ? "ready"
-            : "empty",
-      );
-    } catch (e) {
-      if (seq === generation.current) {
-        setError(safeError(e));
-        setAvailability((current) =>
-          current === "checking" ? "unknown" : current,
+        });
+        if (seq !== generation.current) return;
+        setRestarted(
+          result.processes
+            .filter((process) => {
+              const count = restartCounts.current.get(process.id);
+              return count !== undefined && process.restarts > count;
+            })
+            .map((process) => process.id),
         );
+        const nextCounts = new Map(
+          result.processes.map((process) => [process.id, process.restarts]),
+        );
+        restartCounts.current = nextCounts;
+        setRows(result.processes);
+        if (
+          result.processes.length &&
+          !gitInFlight.current &&
+          (forceGit || Date.now() - lastGitRead.current > 60_000)
+        ) {
+          const gitSeq = ++gitRequest.current;
+          gitInFlight.current = true;
+          lastGitRead.current = Date.now();
+          setGitLoading(true);
+          void invoke<{
+            processes: { id: number; repository: number }[];
+            repositories: GitStatus[];
+          }>("ssh_pm2_status", {
+            profileId: profile.id,
+            profileRevision: profile.revision,
+            connectionId,
+            git: true,
+          })
+            .then((git) => {
+              if (gitSeq === gitRequest.current)
+                setGitStatuses(
+                  Object.fromEntries(
+                    git.processes.map((p) => [
+                      p.id,
+                      git.repositories[p.repository],
+                    ]),
+                  ),
+                );
+            })
+            .catch(() => {
+              if (gitSeq === gitRequest.current) lastGitRead.current = 0;
+              if (gitSeq === gitRequest.current)
+                setGitStatuses((old) =>
+                  Object.keys(old).length
+                    ? old
+                    : Object.fromEntries(
+                        result.processes.map((p) => [
+                          p.id,
+                          { state: "unavailable" },
+                        ]),
+                      ),
+                );
+            })
+            .finally(() => {
+              if (gitSeq === gitRequest.current) {
+                gitInFlight.current = false;
+                setGitLoading(false);
+              }
+            });
+        }
+        setChecked((selection) => selection.filter((id) => nextCounts.has(id)));
+        setAvailability(
+          !result.installed
+            ? "missing"
+            : result.processes.length
+              ? "ready"
+              : "empty",
+        );
+      } catch (e) {
+        if (seq === generation.current) {
+          setError(safeError(e));
+          setAvailability((current) =>
+            current === "checking" ? "unknown" : current,
+          );
+        }
+      } finally {
+        if (seq === generation.current) setBusy(false);
       }
-    } finally {
-      if (seq === generation.current) setBusy(false);
-    }
-  }, [profile.id, profile.revision, connectionId]);
+    },
+    [profile.id, profile.revision, connectionId],
+  );
   useEffect(() => {
     void connectionId;
     lastRead.current = null;
+    gitRequest.current++;
+    gitInFlight.current = false;
+    lastGitRead.current = 0;
+    setGitStatuses({});
+    setGitLoading(false);
     restartCounts.current.clear();
     setRestarted([]);
     void profile.revision;
@@ -368,7 +432,7 @@ export function RemotePm2({
             size="icon"
             aria-label="Refresh"
             disabled={!connected || busy}
-            onClick={refresh}
+            onClick={() => void refresh(true)}
           >
             <RefreshCw className={busy ? "animate-spin" : ""} />
           </Button>
@@ -400,6 +464,7 @@ export function RemotePm2({
                 <tr>
                   {[
                     "Process",
+                    "Git",
                     "Status",
                     "Uptime",
                     "CPU",
@@ -435,6 +500,18 @@ export function RemotePm2({
                         />
                         {p.name}
                       </label>
+                    </td>
+                    <td className="w-20">
+                      <Pm2GitStatus
+                        name={p.name}
+                        status={gitStatuses[p.id]}
+                        loading={gitLoading}
+                        stale={
+                          !connected ||
+                          Date.now() - (gitStatuses[p.id]?.checkedAt ?? 0) >
+                            120_000
+                        }
+                      />
                     </td>
                     <td>{statusBadge(p.status)}</td>
                     <td>
@@ -606,7 +683,7 @@ export function RemotePm2({
         open={newAppOpen}
         onClose={closeNewApp}
         onTasks={runs.startTasks}
-        onDeployed={refresh}
+        onDeployed={() => refresh(true)}
         onNavigate={onNavigate}
       />
       {runs.panel}

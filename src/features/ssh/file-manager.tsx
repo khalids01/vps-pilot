@@ -8,12 +8,10 @@ import {
   Copy,
   Download,
   File,
-  Folder,
   FolderPlus,
   Grid2X2,
   Info,
   List,
-  LockKeyhole,
   MoreHorizontal,
   MoveRight,
   Pencil,
@@ -55,6 +53,7 @@ import {
   MenuTrigger,
 } from "@/components/ui/menu";
 import type { ServerProfile } from "./api";
+import { FileEntryIcon } from "./file-entry-icon";
 import {
   type Box,
   clickSelection,
@@ -1091,7 +1090,7 @@ export function FileManager({
             aria-label="Remote files"
             aria-multiselectable="true"
             tabIndex={0}
-            className="relative min-h-72 max-h-[65dvh] min-w-0 overflow-auto rounded-xl border bg-card p-3 outline-none select-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="relative min-h-80 max-h-[70dvh] min-w-0 overflow-auto rounded-xl border bg-card/35 p-3 outline-none select-none focus-visible:ring-2 focus-visible:ring-ring"
             onKeyDown={keyboard}
             onPointerDown={beginBox}
             onPointerMove={moveBox}
@@ -1142,7 +1141,7 @@ export function FileManager({
                 <div
                   className={
                     view === "grid"
-                      ? "grid grid-cols-[repeat(auto-fill,minmax(130px,1fr))] gap-3"
+                      ? "grid grid-cols-[repeat(auto-fill,minmax(112px,1fr))] items-start gap-x-2 gap-y-3"
                       : "space-y-1"
                   }
                 >
@@ -1168,7 +1167,7 @@ export function FileManager({
                             ? "opacity-50 "
                             : "") +
                           (view === "grid"
-                            ? "relative flex min-h-36 flex-col items-center gap-2 p-3 text-center"
+                            ? "relative flex min-h-32 flex-col items-center justify-start gap-1 px-2 py-2 text-center"
                             : "grid grid-cols-[28px_minmax(120px,1fr)_90px] items-center gap-2 px-2 py-2")
                         }
                         onClick={(event) => {
@@ -1209,7 +1208,7 @@ export function FileManager({
                             className={
                               "h-auto max-w-full whitespace-normal p-0 text-left " +
                               (view === "grid"
-                                ? "flex-col gap-2"
+                                ? "w-full flex-col gap-1.5 rounded-md hover:bg-transparent"
                                 : "justify-start gap-2")
                             }
                             disabled={busy}
@@ -1228,39 +1227,27 @@ export function FileManager({
                               else open(entry);
                             }}
                           >
-                            {entry.kind === "directory" ? (
-                              <Folder
-                                className={
-                                  "text-primary " +
-                                  (view === "grid" ? "size-10" : "size-4")
-                                }
-                              />
-                            ) : (
-                              <File
-                                className={
-                                  view === "grid"
-                                    ? "size-9 text-muted-foreground"
-                                    : "size-4 text-muted-foreground"
-                                }
-                              />
-                            )}
-                            <span className="break-all text-xs">
+                            <FileEntryIcon
+                              entry={entry}
+                              large={view === "grid"}
+                              locked={locked}
+                            />
+                            <span
+                              className={
+                                view === "grid"
+                                  ? "line-clamp-2 w-full break-words text-center text-xs leading-4 [overflow-wrap:anywhere]"
+                                  : "truncate text-xs"
+                              }
+                              title={entry.name}
+                            >
                               {entry.name}
                             </span>
-                            {locked && (
-                              <LockKeyhole className="size-3 text-muted-foreground" />
-                            )}
-                            {entry.kind === "symlink" && (
-                              <span className="text-[10px] text-muted-foreground">
-                                link
-                              </span>
-                            )}
                           </Button>
                         </div>
                         <div
                           role="gridcell"
                           tabIndex={-1}
-                          className="text-xs tabular-nums text-muted-foreground"
+                          className={`text-[11px] tabular-nums text-muted-foreground ${view === "grid" ? "sr-only" : ""}`}
                         >
                           {entry.kind === "directory"
                             ? size

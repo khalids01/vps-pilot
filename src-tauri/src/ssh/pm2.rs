@@ -8,7 +8,22 @@ pub async fn ssh_pm2_status(
     profile_revision: String,
     connection_id: String,
     process: Option<u32>,
+    git: Option<bool>,
 ) -> Result<serde_json::Value, String> {
+    static GIT_GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let git = git.unwrap_or(false);
+    let _permit = if git {
+        Some(
+            GIT_GATE
+                .try_acquire()
+                .map_err(|_| "Git check already running. Try Refresh shortly.")?,
+        )
+    } else {
+        None
+    };
+    if git && process.is_some() {
+        return Err("Choose logs or Git status.".into());
+    }
     if service.profile(&profile_id)?.revision != profile_revision {
         return Err("Server changed. Refresh PM2.".into());
     }
@@ -28,10 +43,18 @@ pub async fn ssh_pm2_status(
     };
     let command = format!(
         "/usr/bin/python3 -I -S -c {} {}",
-        super::docker::quoted(include_str!("pm2_probe.py")),
-        process.map(|id| id.to_string()).unwrap_or_default()
+        super::docker::quoted(&format!(
+            "{}\n{}",
+            if git { include_str!("pm2_git.py") } else { "" },
+            include_str!("pm2_probe.py")
+        )),
+        if git {
+            "--git".into()
+        } else {
+            process.map(|id| id.to_string()).unwrap_or_default()
+        }
     );
-    let result = timeout(Duration::from_secs(30), async {
+    let result = timeout(Duration::from_secs(if git { 60 } else { 30 }), async {
         channel
             .exec(true, command)
             .await

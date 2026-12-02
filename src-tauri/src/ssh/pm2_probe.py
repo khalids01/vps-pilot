@@ -14,6 +14,7 @@ def main():
     result=subprocess.run([str(pm2),'jlist'],capture_output=True,env=env,timeout=20)
     if result.returncode or len(result.stdout)>4*1024*1024: raise ValueError('Cannot read PM2 processes')
     values=json.loads(result.stdout);rows=[]
+    if len(sys.argv)>1 and sys.argv[1]=="--git": return git_status(values,env)
     if len(sys.argv)>1:
         selected=next((v for v in values if v.get('pm_id')==int(sys.argv[1])),None)
         if selected is None: raise ValueError('Process disappeared')

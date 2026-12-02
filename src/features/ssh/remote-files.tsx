@@ -198,10 +198,6 @@ export function RemoteFiles({
     <section aria-label={`${profile.name} files`} className="space-y-4">
       <header>
         <h2 className="text-xl font-medium">Files</h2>
-        <p className="mt-2 text-sm text-muted-foreground">
-          Manage files on {profile.name} as {profile.username}. System and
-          credential paths are protected by the native backend.
-        </p>
       </header>
       {!connected && (
         <p

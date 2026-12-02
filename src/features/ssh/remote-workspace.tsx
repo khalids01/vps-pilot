@@ -682,7 +682,11 @@ function RemoteWorkspaceContent({
                 </div>
               )}
               <div
-                className={activePair ? "w-full" : "mx-auto w-full max-w-6xl"}
+                className={
+                  activePair || id === "files"
+                    ? "w-full"
+                    : "mx-auto w-full max-w-6xl"
+                }
               >
                 {renderTool(id)}
               </div>

@@ -642,3 +642,19 @@ bindings require server-local access or an SSH tunnel, and unpublished ports are
 labeled for the container network. Credentials remain transient and the URL is
 masked until revealed. Closing a console ends its terminal sessions; database
 commands already submitted can continue executing.
+
+
+PM2's Git column shows compact ahead/behind and changed-file icons. Hover, click
+or press Enter for the current branch, local branch count, staged/modified/untracked
+counts and a short filename list. Opening PM2 checks each shared repository once,
+with a cooldown across navigation; Refresh explicitly checks again. Remote refresh
+updates tracking refs only, without pulling, pushing or changing checked-out files.
+Failed remote checks show cached refs. Detached HEAD, missing upstreams, partial
+checks and non-repositories remain distinct. Custom executable transports and
+repository filters are not run. Existing app-generated deploy keys are supported;
+unsupported custom SSH configuration leaves refs cached rather than executing it.
+
+Files grid uses larger filled folders, file-type icons, two-line filenames and
+small overlaid protection/link indicators. Hidden icons are subdued. Item details
+stay in list view or the existing details panel; grid selection, context menus,
+keyboard navigation and file-operation reviews retain their existing behavior.
