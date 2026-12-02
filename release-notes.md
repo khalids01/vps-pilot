@@ -1,8 +1,8 @@
-# VPS Pilot 0.2.28
+# VPS Pilot 0.2.29
 
-- Close PM2 logs and keep them closed when a pending request completes. Give logs a viewport-height scroll area.
-- Select multiple PM2 processes and open a terminal tab in each process directory, within the Terminal tool tab.
-- Remove New workflow from the connected PM2 page while keeping existing saved workflows available.
-- Round every corner of active secondary tabs.
-- Open large Docker shell and database consoles directly below container rows. Support psql, mysql, mariadb and mongosh with password prompts.
-- Copy masked database connection URLs using published port bindings or clearly labeled container-network endpoints. URL credentials remain transient and are separate from terminal authentication.
+- Add Application: check installed tools, review exact changes, and install or uninstall with confirmation as root or with sudo.
+- Support Neovim, LazyVim, developer runtimes and utilities. Verify downloaded releases and preserve configuration when removing managed tools.
+- Show compact PM2 Git indicators with useful details on hover.
+- Improve Files grid spacing, icons, names and selection styling.
+- Show Nginx domain destinations and site mappings.
+- Fix terminal sidebar overlap and allow terminal height resizing.
