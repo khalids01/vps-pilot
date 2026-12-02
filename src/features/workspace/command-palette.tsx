@@ -20,7 +20,7 @@ const tools: Record<ToolId, string> = {
   "ssh-access": "SSH Access",
   terminal: "Terminal",
   files: "Files",
-  software: "Software",
+  software: "Application",
   docker: "Docker",
   pm2: "PM2",
   proxy: "Proxy",

@@ -371,3 +371,23 @@ in addition to the existing Tauri dependencies. Runtime packages require PAM;
 the app verifies the current OS user through `/etc/pam.d/login` without editing
 that policy. Fingerprint-only and multi-step authentication are outside this
 password flow. macOS/Windows builds keep their existing native provider.
+
+### Application manager
+
+`python3 tests/fixtures/applications.test.py` checks fixed requests, dependency
+removal/upgrade refusal, receipt identity, stale confirmation and configuration
+recovery without running host package operations.
+
+`applications-integration.py` accepts only the explicit local Podman fixture names
+`vps-pilot-applications-debian-test` and `vps-pilot-applications-alma-test`. Create
+fresh rootless containers with no host mounts or published ports from the existing
+Debian app-deploy fixture (with the `node` account) and `almalinux:9`, respectively.
+Use root, a long-running sleep entrypoint, and bounded memory/PIDs/CPU. The test
+changes packages/accounts/sudoers only inside these disposable fixtures. It
+checks real root package and official Neovim install/remove on both distributions;
+Debian additionally tests sudo and wrong passwords, installed reverse dependencies,
+root LazyVim and recoverable configuration removal. Package metadata and official
+artifacts require network access. In an intercepted-TLS test environment, copy only
+the host's public CA bundle into the disposable image's system trust bundle; never
+disable TLS verification or copy private keys. Remove the fixture containers with
+`podman rm -fv` afterward. No important/client VPS or host package manager is used.

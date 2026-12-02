@@ -327,7 +327,7 @@ test.beforeEach(async ({ page }) => {
         unregisterCallback: () => {},
         invoke: async (cmd: string, args: Record<string, any> = {}) => {
           // No credentials or user terminal input are retained by the mock.
-          calls.push({ cmd, profileId: args.profileId, ...(cmd==="app_save_document"?{key:args.key}:{}), ...(cmd.startsWith("app_setup_key")?{...(typeof args.fileName==="string"?{fileName:args.fileName}:{}),...(typeof args.keyId==="string"?{keyId:args.keyId}:{})}:{}), ...(cmd==="ssh_docker_query"?{query:args.query}:{}), ...(cmd==="ssh_pm2_status"?{git:!!args.git}:{}), ...(cmd==="ssh_terminal_open"?{container:args.container,cwd:args.cwd,database:args.database}:{}), ...(cmd === "ssh_monitor_start" ? {intervalSeconds: args.intervalSeconds} : {}), ...(cmd.startsWith("ssh_configuration_") ? {connectionId:args.connectionId, operationId:args.operationId, ...(args.snapshotId?{snapshotId:args.snapshotId}:{}), ...(args.reviewId?{reviewId:args.reviewId}:{}), ...(Array.isArray(args.selected)?{selected:args.selected}:{})} : {}), ...(cmd.startsWith("ssh_setup_") ? {connectionId:args.connectionId, ...(args.profileRevision?{profileRevision:args.profileRevision}:{}), ...(args.keyId?{keyId:args.keyId}:{}), ...(args.proofId?{proofId:args.proofId}:{}), ...(args.reviewId?{reviewId:args.reviewId}:{}), ...(args.alias?{alias:args.alias}:{}), ...(typeof args.username==="string"?{username:args.username}:{}), ...(typeof args.port==="number"?{port:args.port}:{})} : {}) });
+          calls.push({ cmd, profileId: args.profileId, ...(cmd.startsWith("ssh_applications_")&&args.source?{profileId:args.source.profileId}:{}), ...(cmd==="app_save_document"?{key:args.key}:{}), ...(cmd.startsWith("app_setup_key")?{...(typeof args.fileName==="string"?{fileName:args.fileName}:{}),...(typeof args.keyId==="string"?{keyId:args.keyId}:{})}:{}), ...(cmd==="ssh_docker_query"?{query:args.query}:{}), ...(cmd==="ssh_pm2_status"?{git:!!args.git}:{}), ...(cmd==="ssh_terminal_open"?{container:args.container,cwd:args.cwd,database:args.database}:{}), ...(cmd === "ssh_monitor_start" ? {intervalSeconds: args.intervalSeconds} : {}), ...(cmd.startsWith("ssh_configuration_") ? {connectionId:args.connectionId, operationId:args.operationId, ...(args.snapshotId?{snapshotId:args.snapshotId}:{}), ...(args.reviewId?{reviewId:args.reviewId}:{}), ...(Array.isArray(args.selected)?{selected:args.selected}:{})} : {}), ...(cmd.startsWith("ssh_setup_") ? {connectionId:args.connectionId, ...(args.profileRevision?{profileRevision:args.profileRevision}:{}), ...(args.keyId?{keyId:args.keyId}:{}), ...(args.proofId?{proofId:args.proofId}:{}), ...(args.reviewId?{reviewId:args.reviewId}:{}), ...(args.alias?{alias:args.alias}:{}), ...(typeof args.username==="string"?{username:args.username}:{}), ...(typeof args.port==="number"?{port:args.port}:{})} : {}) });
           if(cmd==="ssh_project_env_read")return {path:args.path,content:(window as any).__envContent??"# keep\nAPI_URL=https://old.invalid\nTOKEN=fixture-env-secret\n",revision:String((window as any).__envRevision??1),size:80,permissions:33152};
           if(cmd==="ssh_project_env_review"){(window as any).__envDraft=args.content;return {token:"env-review",profileId:args.profileId,path:args.path,operation:"environment",bytes:args.content.length,backupPath:args.path+".backup",expiresInSeconds:120};}
           if(cmd==="ssh_file_commit"&&args.token==="env-review"){(window as any).__envContent=(window as any).__envDraft;(window as any).__envRevision=2;return {path:"/home/tester/.env",revision:"2",backupPath:"/home/tester/.backup"};}
@@ -355,6 +355,38 @@ test.beforeEach(async ({ page }) => {
           }
           if(cmd==="ssh_proxy_detect")return (window as any).__noCaddy?{manager:"caddy",installed:false,status:"Not installed",supported:false}:{manager:"caddy",installed:true,status:"active",supported:true,config:"/etc/caddy/Caddyfile"};
           if(cmd==="ssh_action_review"&&args.action.type==="proxyChange")return {id:"caddy-plan",profileId:args.profileId,serverName:"Fixture Alpha",address:"tester@alpha.invalid:22",command:"sudo -- python3 fixed-caddy-adapter "+args.action.operation,purpose:"Validate Caddy configuration and "+args.action.operation,privileged:true,expiresInSeconds:120,evidence:"Configuration snapshot"};
+          if(cmd.startsWith("ssh_applications_")) {
+            const w=window as any;
+            w.__applicationState??={};w.__applicationReviews??={};
+            const ids=["neovim","lazyvim-starter","git","curl","ripgrep","fd","fzf","jq","btop","unzip","tmux","bat","eza","rsync","direnv","bun","uv","go","herdr"];
+            const inventory=(profileId:string)=>{
+              const profile=profiles.find(p=>p.id===profileId)!;
+              const installed=w.__applicationState[profileId]??=["git"];
+              return {system:{name:profile.username==="root"?"AlmaLinux 9":"Debian 12",manager:profile.username==="root"?"dnf":"apt"},account:profile.username,home:profile.username==="root"?"/root":"/home/tester",items:ids.map(id=>({id,status:w.__applicationUnknown&&id==="neovim"?"unknown":installed.includes(id)?"installed":"missing",version:installed.includes(id)?"0.11.5":"",source:["neovim","lazyvim-starter","bun","uv","go","herdr"].includes(id)?"Application managed":"Signed distribution package",scope:["neovim","lazyvim-starter","bun","uv","go","herdr"].includes(id)?"user":"system",canRemove:installed.includes(id),message:""}))};
+            };
+            if(cmd==="ssh_applications_scan")return inventory(args.source.profileId);
+            if(cmd==="ssh_applications_prepare"){
+              if(w.__applicationReviewFailure)throw "Uninstall would remove dependent packages; operation refused";
+              const id=crypto.randomUUID(),data=inventory(args.source.profileId);
+              const value:any={reviewId:id,command:"/usr/bin/python3 fixed-application-worker",details:{item:args.item,operation:args.operation,system:data.system,account:data.account,home:data.home,packages:args.item==="fzf"?[{name:"fzf",version:"0.38",action:args.operation}]:[],tools:args.item==="neovim"?[{id:"neovim",version:"0.11.5",source:"https://github.com/neovim/neovim/releases",message:"Official stable release",artifacts:[{url:"https://github.com/neovim/neovim/releases",sha256:"a".repeat(64)}]}]:[],recovery:args.operation==="remove"?args.item+"-fixture":null}};
+              if(w.__applicationNeedsCA&&args.item==="neovim"&&args.operation==="install"){value.details.bootstrap=true;value.details.tools=[];value.details.packages=[{name:"ca-certificates",version:"2026",action:"install"}];}
+              w.__applicationReviews[id]={source:args.source,item:args.item,operation:args.operation,value};
+              if(w.__holdApplicationReview)return new Promise(resolve=>{w.__releaseApplicationReview=()=>resolve(value);});
+              return value;
+            }
+            if(cmd==="ssh_applications_reject"){delete w.__applicationReviews[args.reviewId];return;}
+            if(cmd==="ssh_applications_apply"){
+              const review=w.__applicationReviews[args.reviewId];delete w.__applicationReviews[args.reviewId];if(!review)throw "Review expired";
+              w.__applicationApplyCount=(w.__applicationApplyCount??0)+1;
+              args.onProgress.onmessage({phase:"running",message:"Applying reviewed application action"});
+              if(w.__applicationApplyFailure)throw "Application verification failed; check installed before retrying";
+              const installed=w.__applicationState[review.source.profileId];
+              if(review.value.details.bootstrap){w.__applicationNeedsCA=false;return {...inventory(review.source.profileId),nextItem:"neovim",message:"Prerequisites installed"};}
+              if(review.operation==="install")installed.push(review.item);
+              if(review.operation==="remove")w.__applicationState[review.source.profileId]=installed.filter((id:string)=>id!==review.item);
+              return {...inventory(review.source.profileId),message:"Verified application action"};
+            }
+          }
           if(cmd==="ssh_pm2_workflows_load")return localStorage.getItem("__pm2Workflows")??'{"version":1,"apps":[]}';
           if(cmd==="ssh_pm2_workflows_save"){
             if((window as any).__pm2SaveFailure)throw new Error("Workflow save failed");
@@ -5356,4 +5388,70 @@ test("terminal height drags and full view covers the sidebar without reopening s
   await page.getByRole("button", { name: "Exit full view", exact: true }).click();
   expect((await terminal.boundingBox())!.height).toBeGreaterThan(before.height + 80);
   expect(await page.evaluate(() => (window as any).__calls.filter((call: any) => call.cmd === "ssh_terminal_open").length)).toBe(1);
+});
+
+
+test("Application checks once, reviews installs and uninstalls, and never persists credentials",async({page},testInfo)=>{
+  const nav=page.getByRole("navigation",{name:"Fixture Alpha tools",exact:true});
+  await nav.getByRole("button",{name:"Application",exact:true}).click();
+  const app=page.getByRole("region",{name:"Application",exact:true});
+  const neovim=app.getByRole("article",{name:"Neovim application",exact:true});
+  await expect(neovim).toContainText("Not installed");
+  const scans=()=>page.evaluate(()=>(window as any).__calls.filter((c:any)=>c.cmd==="ssh_applications_scan").length);
+  expect(await scans()).toBe(1);
+  await neovim.getByRole("button",{name:"Install",exact:true}).click();
+  let dialog=page.getByRole("dialog",{name:"Install Neovim?",exact:true});
+  await expect(dialog).toContainText("Fixture Alpha");await expect(dialog).toContainText("tester@alpha.invalid");await expect(dialog).toContainText("0.11.5");
+  expect(await page.evaluate(()=>(window as any).__applicationApplyCount??0)).toBe(0);
+  await dialog.getByRole("button",{name:"Cancel",exact:true}).click();
+  await neovim.getByRole("button",{name:"Install",exact:true}).click();
+  dialog=page.getByRole("dialog",{name:"Install Neovim?",exact:true});
+  await dialog.getByLabel("Sudo password",{exact:true}).fill("fixture-application-password");
+  await dialog.getByRole("button",{name:"Install",exact:true}).click();
+  await expect(neovim).toContainText("Installed");await expect(neovim.getByRole("button",{name:"Uninstall",exact:true})).toBeEnabled();
+  await nav.getByRole("button",{name:"Overview",exact:true}).click();await nav.getByRole("button",{name:"Application",exact:true}).click();expect(await scans()).toBe(1);
+  await neovim.getByRole("button",{name:"Uninstall",exact:true}).click();
+  dialog=page.getByRole("dialog",{name:"Uninstall Neovim?",exact:true});await expect(dialog).toContainText("Configuration and recovery files are preserved");
+  await dialog.getByRole("button",{name:"Uninstall",exact:true}).click();await expect(neovim).toContainText("Not installed");
+  expect(await page.evaluate(()=>JSON.stringify({storage:{...localStorage},calls:(window as any).__calls}))).not.toContain("fixture-application-password");
+  await page.screenshot({path:testInfo.outputPath("application-page.png")});
+});
+
+test("Application root workflow needs confirmation without a sudo password and blocks failed dependency reviews",async({page},testInfo)=>{
+  await page.evaluate(()=>localStorage.setItem("__fixture_root_profile","1"));await page.reload();
+  await page.getByRole("button",{name:"Fleet home",exact:true}).click();await page.getByRole("article",{name:"Root Fixture server",exact:true}).getByRole("button",{name:"Open workspace",exact:true}).click();
+  await page.getByRole("navigation",{name:"Root Fixture tools",exact:true}).getByRole("button",{name:"Application",exact:true}).click();
+  const app=page.getByRole("region",{name:"Application",exact:true});await expect(app).toContainText("AlmaLinux 9 · User tools: root (/root)");
+  const neovim=app.getByRole("article",{name:"Neovim application",exact:true});await neovim.getByRole("button",{name:"Install",exact:true}).click();
+  const dialog=page.getByRole("dialog",{name:"Install Neovim?",exact:true});await expect(dialog).toContainText("root@alpha.invalid");await expect(dialog.getByLabel("Sudo password",{exact:true})).toHaveCount(0);
+  await page.screenshot({path:testInfo.outputPath("application-root-confirmation.png")});
+  await dialog.getByRole("button",{name:"Install",exact:true}).click();await expect(neovim.getByRole("button",{name:"Uninstall",exact:true})).toBeEnabled();
+  await page.evaluate(()=>{(window as any).__applicationReviewFailure=true;});await neovim.getByRole("button",{name:"Uninstall",exact:true}).click();await expect(app.getByRole("alert")).toContainText("dependent packages");
+  expect(await page.evaluate(()=>(window as any).__applicationApplyCount)).toBe(1);
+  await page.setViewportSize({width:720,height:900});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+
+test("Application discards late reviews on navigation and requires a new review after failures",async({page})=>{
+  const nav=page.getByRole("navigation",{name:"Fixture Alpha tools",exact:true});await nav.getByRole("button",{name:"Application",exact:true}).click();
+  const app=page.getByRole("region",{name:"Application",exact:true});const neovim=app.getByRole("article",{name:"Neovim application",exact:true});
+  await page.evaluate(()=>{(window as any).__holdApplicationReview=true;});await neovim.getByRole("button",{name:"Install",exact:true}).click();
+  await expect(app.getByRole("status")).toContainText("Preparing");await nav.getByRole("button",{name:"Overview",exact:true}).click();
+  await page.evaluate(()=>(window as any).__releaseApplicationReview());await expect.poll(()=>page.evaluate(()=>(window as any).__calls.filter((c:any)=>c.cmd==="ssh_applications_reject").length)).toBe(1);
+  await expect(page.getByRole("dialog",{name:"Install Neovim?",exact:true})).toHaveCount(0);
+  await page.evaluate(()=>{(window as any).__holdApplicationReview=false;(window as any).__applicationApplyFailure=true;});await nav.getByRole("button",{name:"Application",exact:true}).click();
+  await neovim.getByRole("button",{name:"Install",exact:true}).click();await page.getByRole("dialog",{name:"Install Neovim?",exact:true}).getByRole("button",{name:"Install",exact:true}).click();
+  await expect(app.getByRole("alert")).toContainText("verification failed");await expect(neovim).toContainText("Unknown");await expect(neovim.getByRole("button",{name:"Install",exact:true})).toBeDisabled();
+  expect(await page.evaluate(()=>(window as any).__applicationApplyCount)).toBe(1);
+  await app.getByRole("button",{name:"Check installed",exact:true}).click();await expect(neovim).toContainText("Not installed");
+});
+
+
+test("Application prerequisites have a separate confirmation and do not reuse the sudo password",async({page})=>{
+  await page.getByRole("navigation",{name:"Fixture Alpha tools",exact:true}).getByRole("button",{name:"Application",exact:true}).click();
+  const app=page.getByRole("region",{name:"Application",exact:true});const neovim=app.getByRole("article",{name:"Neovim application",exact:true});await expect(neovim).toContainText("Not installed");
+  await page.evaluate(()=>{(window as any).__applicationNeedsCA=true;});await neovim.getByRole("button",{name:"Install",exact:true}).click();
+  const prerequisites=page.getByRole("dialog",{name:"Install prerequisites for Neovim?",exact:true});await expect(prerequisites).toContainText("CA certificates first");
+  await prerequisites.getByLabel("Sudo password",{exact:true}).fill("fixture-prerequisite-password");await prerequisites.getByRole("button",{name:"Install",exact:true}).click();
+  const download=page.getByRole("dialog",{name:"Install Neovim?",exact:true});await expect(download).toBeVisible();await expect(download.getByLabel("Sudo password",{exact:true})).toHaveValue("");
+  expect(await page.evaluate(()=>(window as any).__applicationApplyCount)).toBe(1);await download.getByRole("button",{name:"Cancel",exact:true}).click();await expect(neovim).toContainText("Not installed");
 });

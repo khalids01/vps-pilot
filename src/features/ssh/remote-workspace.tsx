@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   ListChecks,
   Network,
+  Package,
   Pencil,
   Server,
   Shield,
@@ -49,6 +50,7 @@ import { ConnectionButton } from "./connection-button";
 import { LiveMetricsProvider } from "./live-metrics";
 import { LiveMetricsBar } from "./live-metrics-view";
 import { RemoteActions } from "./remote-actions";
+import { RemoteApplications } from "./remote-applications";
 import { RemoteInspection } from "./remote-inspection";
 import { RemotePm2 } from "./remote-pm2";
 import { RemoteProxy } from "./remote-proxy";
@@ -187,7 +189,7 @@ function RemoteWorkspaceContent({
     "ssh-access": "SSH Access",
     terminal: "Terminal",
     files: "Files",
-    software: "Software",
+    software: "Application",
     docker: "Docker",
     pm2: "PM2",
     proxy: "Proxy",
@@ -379,6 +381,14 @@ function RemoteWorkspaceContent({
               setTerminalRequests((old) => [...old, ...requests]);
               openTab("terminal");
             }}
+          />
+        );
+      case "software":
+        return (
+          <RemoteApplications
+            profile={profile}
+            connected={connected}
+            active={visible}
           />
         );
       case "files":
@@ -577,6 +587,7 @@ function RemoteWorkspaceContent({
                   { label: "SSH Access", icon: KeyRound },
                   { label: "Terminal", icon: Terminal },
                   { label: "Files", icon: Folder },
+                  { label: "Application", icon: Package },
                   { label: "Docker", icon: Container },
                   { label: "PM2", icon: Workflow },
                   { label: "Proxy", icon: Network },

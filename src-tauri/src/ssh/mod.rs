@@ -11,6 +11,7 @@ pub mod docker;
 pub mod files;
 pub mod monitor;
 pub mod pm2;
+pub mod applications;
 pub mod proxy;
 pub mod proxy_workspace;
 pub mod server_info;

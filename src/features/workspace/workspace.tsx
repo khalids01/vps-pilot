@@ -123,7 +123,7 @@ const tools = [
   },
   {
     id: "software",
-    label: "Software",
+    label: "Application",
     icon: Package,
     description:
       "Installed tools, ownership, and conflict checks before changes.",

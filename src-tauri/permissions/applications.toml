@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "application-management"
+description = "Fixed Application catalog inventory and expiring account/server/connection-bound install or uninstall reviews. Root and sudo transports use private stdin; dependency removals and upgrades are refused. Existing configuration and unmanaged tools are preserved."
+commands.allow = ["ssh_applications_scan", "ssh_applications_prepare", "ssh_applications_reject", "ssh_applications_apply"]

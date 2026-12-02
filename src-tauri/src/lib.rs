@@ -31,6 +31,7 @@ pub fn run() {
             Ok(())
         })
         .manage(ssh::pm2::Pm2State::default())
+        .manage(ssh::applications::ApplicationState::default())
         .manage(ssh::app_deploy::AppDeployState::default())
         .manage(ssh::proxy_workspace::ProxyWorkspaceState::default())
         .on_window_event(|window, event| {
@@ -95,6 +96,10 @@ pub fn run() {
                 ssh::ssh_config_hosts,
                 ssh::ssh_parse_command,
                 ssh::pm2::ssh_pm2_status,
+                ssh::applications::ssh_applications_scan,
+                ssh::applications::ssh_applications_prepare,
+                ssh::applications::ssh_applications_reject,
+                ssh::applications::ssh_applications_apply,
                 ssh::app_deploy::ssh_app_workflows_load,
                 ssh::app_deploy::ssh_app_workflows_save,
                 ssh::app_deploy::ssh_app_review,

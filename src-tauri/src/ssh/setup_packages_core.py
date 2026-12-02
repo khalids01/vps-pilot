@@ -113,7 +113,7 @@ def observed_version(item,account):
     return match.group(1) if match else ''
 
 def conflict(item,account):
-    if item in USER_TOOLS and account.pw_uid==0: return 'Switch to a non-root administrator to install user tools'
+    if item in USER_TOOLS and account.pw_uid==0: return 'Open Application to install tools for root, or switch to a non-root administrator for Quick Setup'
     if item=='lazyvim-starter' and os.path.lexists(os.path.join(account.pw_dir,'.config/nvim')): return 'Existing Neovim configuration will be preserved; choose Neovim only'
     if item=='podman' and shutil.which('docker',path='/usr/bin:/usr/local/bin:/bin'): return 'Docker is already present; existing container networking was preserved'
     if item in ('docker','dokploy'): return stack_conflict(item)

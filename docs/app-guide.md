@@ -658,3 +658,31 @@ Files grid uses larger filled folders, file-type icons, two-line filenames and
 small overlaid protection/link indicators. Hidden icons are subdued. Item details
 stay in list view or the existing details panel; grid selection, context menus,
 keyboard navigation and file-operation reviews retain their existing behavior.
+
+
+Application manages a fixed developer-tool catalog separately from Quick Setup.
+Opening it checks installed state once for the selected connected account; use
+Check installed afterward. Root can install user tools in /root; sudo
+administrators install user tools for their own account. Install and Uninstall
+always open an expiring server/account-bound confirmation first. Sudo passwords
+remain transient and are cleared between confirmations. Missing CA certificates
+use a separate prerequisite confirmation, followed by a new download review.
+
+Official user-tool releases are pinned to their reviewed SHA-256 digests.
+Distribution packages use signed repositories already configured on the server;
+no repositories are silently enabled, no existing packages are upgraded, and
+uninstall refuses dependent-package removal and running executables. Unavailable distribution packages
+remain unavailable until an administrator configures a suitable trusted source.
+External tools without an Application removal record are preserved. Managed
+uninstall archives its own artifacts or LazyVim configuration under the account's
+private .local/share/vps-pilot-tools/uninstalled directory; system-package removal
+keeps configuration and never runs autoremove or purge. Open a new terminal to
+pick up newly added user-tool PATH entries.
+
+The Application adapter supports Debian 12/13, Ubuntu 22.04/24.04/26.04/26.10 and
+AlmaLinux/Rocky 9/10, with DNF4 Python bindings required on the RPM family. Real
+root Neovim and package install/remove were checked on disposable Debian 12 and
+AlmaLinux 9 x86_64 containers. Debian additionally covered a real sudo account,
+wrong-password refusal, reverse dependencies, root LazyVim, stale state and
+configuration recovery. An interrupted operation requires Check installed;
+package changes and downloads are never replayed automatically.

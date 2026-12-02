@@ -169,9 +169,9 @@ def extract_compatible_tar(package, entries, destination):
             if not target(member.name).resolve().is_relative_to(root): raise ValueError('Archive link escapes staging')
         except (RuntimeError,OSError): raise ValueError('Invalid archive link chain')
 
-def user_install(item, plan):
+def user_install(item, plan, allow_root=False):
     published=[]
-    try: return install_user_tool(item,plan,published)
+    try: return install_user_tool(item,plan,published,allow_root)
     except Exception:
         for path,expected in reversed(published):
             try:
@@ -179,8 +179,8 @@ def user_install(item, plan):
             except OSError: pass
         raise
 
-def install_user_tool(item, plan, published):
-    if os.getuid() == 0: raise ValueError('Switch to a non-root administrator before installing user tools')
+def install_user_tool(item, plan, published, allow_root=False):
+    if os.getuid() == 0 and not allow_root: raise ValueError('Switch to a non-root administrator before installing user tools')
     home = pathlib.Path(os.environ['HOME']); uid = os.getuid()
     def directory(path):
         if path == path.parent: return
@@ -199,7 +199,7 @@ def install_user_tool(item, plan, published):
         if path.is_symlink() or not path.is_file() or meta.st_uid!=uid or meta.st_nlink!=1 or meta.st_size!=0 or meta.st_mode&0o077: raise ValueError('Unsafe managed npm configuration')
     def execute(args):
         result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300,
-            env={'HOME':str(home), 'USER':pwd.getpwuid(uid).pw_name, 'PATH':str(bindir)+':/usr/local/bin:/usr/bin:/bin', 'LANG':'C.UTF-8', 'NPM_CONFIG_USERCONFIG':str(store/'npm-user.npmrc'), 'NPM_CONFIG_GLOBALCONFIG':str(store/'npm-global.npmrc'), 'NPM_CONFIG_REGISTRY':'https://registry.npmjs.org', 'NPM_CONFIG_CACHE':str(store/'npm-cache')})
+            env={'HOME':str(home), 'USER':pwd.getpwuid(uid).pw_name, 'PATH':str(bindir)+':/usr/local/bin:/usr/bin:/bin', 'LANG':'C.UTF-8', 'GOTOOLCHAIN':'local', 'GOWORK':'off', 'GOENV':'off', 'NPM_CONFIG_USERCONFIG':str(store/'npm-user.npmrc'), 'NPM_CONFIG_GLOBALCONFIG':str(store/'npm-global.npmrc'), 'NPM_CONFIG_REGISTRY':'https://registry.npmjs.org', 'NPM_CONFIG_CACHE':str(store/'npm-cache')})
         if result.returncode: raise ValueError(os.path.basename(args[0])+' exited '+str(result.returncode)+'; check network access and existing managed files')
     def shell_init(label, lines):
         path = home/'.bashrc'; marker = '# VPS Pilot '+label
