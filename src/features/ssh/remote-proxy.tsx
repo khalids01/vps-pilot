@@ -13,6 +13,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { type ServerProfile, safeError } from "./api";
 import { useConfiguration } from "./configuration-context";
+import { nginxRoutes } from "./nginx-routes";
 import { ProxyConfigEditor } from "./proxy-config-editor";
 import { ProxyTextEditor as TextEditor } from "./proxy-text-editor";
 import type {
@@ -282,6 +283,10 @@ export function RemoteProxy({
     void inventory();
   }, [connected, connectionId, inventory, isActive]);
 
+  const routes =
+    workspace?.instance?.manager === "nginx"
+      ? nginxRoutes(workspace.files ?? [])
+      : [];
   const selected =
     instances.find((item) => item.id === intent?.instanceId) ?? active;
   const original =
@@ -323,10 +328,13 @@ export function RemoteProxy({
         </p>
       </div>
       {locations.length > 0 && (
-        <section
+        <details
           aria-label="Proxy location evidence"
           className="space-y-3 border-b pb-4"
         >
+          <summary className="cursor-pointer text-xs text-muted-foreground">
+            Discovery details · listeners and configuration paths
+          </summary>
           {locations.map((item) => (
             <div
               key={`${item.pid}-${item.config}-${item.evidence}`}
@@ -361,7 +369,7 @@ export function RemoteProxy({
               })}
             </div>
           ))}
-        </section>
+        </details>
       )}
       {error && (
         <p
@@ -402,6 +410,10 @@ export function RemoteProxy({
               : "Connect to load proxy instances."}
         </p>
       )}
+      <p className="text-xs text-muted-foreground">
+        Open Domains & configs on a proxy to read its domain mappings and
+        configuration files. Administrator reads require approval.
+      </p>
       <div className="grid gap-3 lg:grid-cols-2">
         {instances.map((instance) => (
           <article
@@ -461,7 +473,7 @@ export function RemoteProxy({
                 disabled={busy || !connected || !instance.roots.length}
                 onClick={() => review({ operation: "open" }, instance)}
               >
-                Configs
+                Domains & configs
               </Button>
               <Button
                 size="sm"
@@ -501,6 +513,65 @@ export function RemoteProxy({
           </article>
         ))}
       </div>
+      {workspace?.instance?.manager === "nginx" && (
+        <section
+          aria-label="Nginx domain mappings"
+          className="space-y-3 rounded-xl border bg-card p-4"
+        >
+          <h2 className="font-semibold">Domains → ports and sites</h2>
+          <p className="text-xs text-muted-foreground">
+            Configuration snapshot for {workspace.instance.name}. Includes,
+            variables and named upstreams may need inspection in Configurations
+            below. These mappings do not verify live traffic or upstream health.
+          </p>
+          {routes.length ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr>
+                    {[
+                      "Domain",
+                      "Listen",
+                      "Path",
+                      "Destination / site",
+                      "Config file",
+                    ].map((title) => (
+                      <th key={title} className="border-b p-2">
+                        {title}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {routes.map((route) => (
+                    <tr key={JSON.stringify(route)}>
+                      {[
+                        route.domains,
+                        route.listen,
+                        route.location,
+                        route.destination,
+                        route.file,
+                      ].map((value) => (
+                        <td
+                          key={value}
+                          className="border-b p-2 align-top break-all"
+                        >
+                          {value}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              No complete Nginx server blocks could be read. Inspect the
+              configuration files and included sources below.
+            </p>
+          )}
+        </section>
+      )}
       {workspace?.files && workspace.instance && workspace.treeRevision && (
         <ProxyConfigEditor
           profileId={profile.id}
