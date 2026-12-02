@@ -652,7 +652,7 @@ function RemoteWorkspaceContent({
         <main
           ref={toolArea}
           aria-label={`${profile.name}: Connection`}
-          className={`${settingsOpen ? "hidden" : "grid"} relative isolate min-h-0 min-w-0 flex-1 overflow-hidden`}
+          className={`${settingsOpen ? "hidden" : "grid"} relative isolate has-[.terminal-view-full]:z-30 min-h-0 min-w-0 flex-1 overflow-hidden`}
           style={{
             gridTemplateColumns: activePair
               ? `minmax(0, ${ratio}fr) 6px minmax(0, ${100 - ratio}fr)`

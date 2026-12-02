@@ -5334,3 +5334,26 @@ test("Files grid uses filled icons, two-line names and compact selection without
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   expect(await page.evaluate(()=>(window as any).__calls.filter((c:any)=>c.cmd==="ssh_files_size").length)).toBe(0);
 });
+
+test("terminal height drags and full view covers the sidebar without reopening shells", async ({ page }) => {
+  await page.getByRole("navigation", { name: "Fixture Alpha tools" }).getByRole("button", { name: "Terminal", exact: true }).click();
+  await page.getByRole("button", { name: "New shell", exact: true }).click();
+  await expect(page.getByText(/Connected · normal shell/)).toBeVisible();
+  const terminal = page.getByRole("region", { name: "Fixture Alpha live terminals" });
+  const handle = page.getByRole("button", { name: "Resize terminal height", exact: true });
+  const before = await terminal.boundingBox();
+  await handle.scrollIntoViewIfNeeded();
+  const grip = await handle.boundingBox();
+  if (!before || !grip) throw new Error("Missing terminal bounds");
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2 + 120, { steps: 5 });
+  await page.mouse.up();
+  expect((await terminal.boundingBox())!.height).toBeGreaterThan(before.height + 80);
+  await page.getByRole("button", { name: "Full terminal view", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Exit full view", exact: true })).toBeVisible();
+  expect(await terminal.evaluate((element) => element.contains(document.elementFromPoint(25, 260)))).toBe(true);
+  await page.getByRole("button", { name: "Exit full view", exact: true }).click();
+  expect((await terminal.boundingBox())!.height).toBeGreaterThan(before.height + 80);
+  expect(await page.evaluate(() => (window as any).__calls.filter((call: any) => call.cmd === "ssh_terminal_open").length)).toBe(1);
+});
