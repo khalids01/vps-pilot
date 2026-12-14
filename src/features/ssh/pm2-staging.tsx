@@ -29,6 +29,7 @@ import {
   newApp,
 } from "./app-deployment-model";
 import { parseEnv, serializeEnv } from "./env-model";
+import { EnvTextEditor } from "./env-text-editor";
 import { type FileReview, filesApi, type RemoteText } from "./files-api";
 import { type App, SortableCommand } from "./pm2-deployments";
 import type { ProxyInstance } from "./proxy-workspace-types";
@@ -52,6 +53,7 @@ type Draft = {
   routeApplied?: boolean;
   domainCheck?: { message: string; ok: boolean };
   env?: string;
+  suggestedEnv?: string;
   changes?: string[];
   status?: string;
 };
@@ -111,7 +113,6 @@ export function Pm2Staging({
   const [finished, setFinished] = useState(false);
   const [proxyInstances, setProxyInstances] = useState<ProxyInstance[]>([]);
   const [proxy, setProxy] = useState(false);
-  const [revealed, setRevealed] = useState<string[]>([]);
   const source = {
     profileId: profile.id,
     profileRevision: profile.revision,
@@ -435,9 +436,11 @@ export function Pm2Staging({
             if (value !== entry.value) changes.push(entry.key);
             return { ...entry, value };
           });
+          const suggestedEnv = serializeEnv(doc, entries);
           return {
             ...row,
-            env: serializeEnv(doc, entries),
+            env: suggestedEnv,
+            suggestedEnv,
             changes,
             dependencies: entries
               .filter(
@@ -556,6 +559,7 @@ export function Pm2Staging({
             sourceName,
             sourceEnv,
             env,
+            suggestedEnv,
             changes,
             dependencies,
             status,
@@ -899,39 +903,21 @@ export function Pm2Staging({
                           Suggested changes for {changes.join(", ")}
                         </p>
                       ) : null}
-                      <label className="grid gap-1 text-sm">
-                        Staging environment (edit or paste)
-                        <textarea
-                          className={`min-h-28 rounded-md border bg-background p-2 font-mono text-sm ${revealed.includes(app.id) ? "" : "[-webkit-text-security:disc]"}`}
-                          spellCheck={false}
-                          disabled={busy}
-                          value={env ?? ""}
-                          onChange={(event) =>
-                            setDrafts((rows) =>
-                              rows.map((row) =>
-                                row.app.id === app.id
-                                  ? { ...row, env: event.target.value }
-                                  : row,
-                              ),
-                            )
-                          }
-                        />
-                      </label>
-                      <Button
-                        variant="outline"
+                      <EnvTextEditor
+                        label="Staging environment"
+                        value={env ?? ""}
+                        dirty={env !== suggestedEnv}
                         disabled={busy}
-                        onClick={() =>
-                          setRevealed((ids) =>
-                            ids.includes(app.id)
-                              ? ids.filter((id) => id !== app.id)
-                              : [...ids, app.id],
+                        onChange={(value) =>
+                          setDrafts((rows) =>
+                            rows.map((row) =>
+                              row.app.id === app.id
+                                ? { ...row, env: value }
+                                : row,
+                            ),
                           )
                         }
-                      >
-                        {revealed.includes(app.id)
-                          ? "Hide environment"
-                          : "Show environment"}
-                      </Button>
+                      />
                     </>
                   )}
                 </>
@@ -981,7 +967,6 @@ export function Pm2Staging({
               disabled={busy}
               onClick={() => {
                 setReview(false);
-                setRevealed([]);
               }}
             >
               Back

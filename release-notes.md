@@ -1,4 +1,5 @@
-# VPS Pilot 0.3.1
+# VPS Pilot 0.3.2
 
-- Fix PM2 staging inspection for existing HTTPS and SSH Git remotes, including SSH aliases.
-- Reuse repository access from the VPS checkout while keeping HTTPS credentials out of saved staging workflows.
+- Use the same multiline environment editor in staging and PM2 Manage env.
+- Mask values by default and add a Show / Hide toggle.
+- Keep Find and Replace below the editor, with match navigation, Replace All, and Ctrl+F or Cmd+F.

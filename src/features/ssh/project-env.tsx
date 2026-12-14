@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -18,6 +18,7 @@ import {
   parseEnv,
   serializeEnv,
 } from "./env-model";
+import { EnvTextEditor } from "./env-text-editor";
 import { type FileReview, filesApi, type RemoteText } from "./files-api";
 export function ProjectEnv({
   profile,
@@ -46,17 +47,12 @@ export function ProjectEnv({
   ready?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
-  const searchInput = useRef<HTMLInputElement>(null);
-  const [search, setSearch] = useState("");
   const [filename, setFilename] = useState(initialFilename);
   const [file, setFile] = useState<RemoteText | null>(null);
-  const [base, setBase] = useState<EnvDocument | null>(() =>
-    embedded ? parseEnv("") : null,
-  );
-  const [entries, setEntries] = useState<EnvEntry[]>([]);
+  const [base, setBase] = useState("");
+  const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [revealed, setRevealed] = useState<string[]>([]);
   const [paste, setPaste] = useState("");
   const [showPaste, setShowPaste] = useState(false);
   const [imported, setImported] = useState<EnvDocument | null>(null);
@@ -72,32 +68,43 @@ export function ProjectEnv({
     profileRevision: profile.revision,
     connectionId,
   };
-  const dirty =
-    !!base &&
-    JSON.stringify(entries.map((e) => [e.key, e.value])) !==
-      JSON.stringify(base.entries.map((e) => [e.key, e.value]));
-  const visibleEntries = entries.filter((entry) =>
-    entry.key.toLowerCase().includes(search.trim().toLowerCase()),
-  );
-  const draftEntries = useRef(entries);
-  draftEntries.current = entries;
+  const dirty = text !== base;
+  const { parsed, validationError } = useMemo(() => {
+    try {
+      const parsed = parseEnv(text);
+      return {
+        parsed,
+        validationError: parsed.duplicates.length
+          ? `Duplicate keys: ${parsed.duplicates.join(", ")}`
+          : "",
+      };
+    } catch (failure) {
+      return {
+        parsed: null,
+        validationError:
+          failure instanceof EnvError
+            ? failure.message
+            : "Invalid environment text.",
+      };
+    }
+  }, [text]);
+  const entries = parsed?.entries ?? [];
+  const draftText = useRef(text);
+  draftText.current = text;
   const hasEdits = dirty || !!paste.trim() || !!imported;
-  const draftDirty = useRef(hasEdits);
-  draftDirty.current = hasEdits;
+  const draftDirty = useRef(dirty);
+  draftDirty.current = dirty;
   useEffect(() => {
     onDirtyChange?.(hasEdits);
     if (hasEdits) setSaved(false);
   }, [hasEdits, onDirtyChange]);
-  const duplicates = entries
-    .filter((e, i) => entries.some((a, j) => j !== i && a.key === e.key))
-    .map((e) => e.key);
+
   function clear() {
     setFile(null);
-    setBase(null);
-    setEntries([]);
+    setBase("");
+    setText("");
     setPaste("");
     setImported(null);
-    setRevealed([]);
     setReview(null);
     pendingContent.current = "";
   }
@@ -107,7 +114,7 @@ export function ProjectEnv({
       return;
     }
     const generation = ++loadId.current;
-    const draft = embedded && draftDirty.current ? draftEntries.current : [];
+    const draft = embedded && draftDirty.current ? draftText.current : null;
     setFile(null);
     setBusy(true);
     setError("");
@@ -116,25 +123,34 @@ export function ProjectEnv({
         ...source,
         path: `${folder.replace(/\/$/, "")}/${target}`,
       });
-      const parsed = parseEnv(result.content);
       if (!alive.current || generation !== loadId.current) return;
       setFile(result);
-      setBase(parsed);
-      let loaded = parsed.entries;
+      setBase(result.content);
+      let loaded = result.content;
       if (result.revision === "missing" && templatePath) {
         const example = await filesApi.read(profile.id, templatePath);
         if (!alive.current || generation !== loadId.current) return;
-        loaded = parseEnv(example.content).entries;
+        loaded = example.content;
       }
-      for (const entry of draft) {
-        const existing = loaded.find((row) => row.key === entry.key);
-        loaded = existing
-          ? loaded.map((row) =>
-              row.id === existing.id ? { ...row, value: entry.value } : row,
-            )
-          : [...loaded, { ...entry, raw: "", start: 0, end: 0 }];
-      }
-      setEntries(loaded);
+      if (draft !== null) {
+        setText(draft);
+        try {
+          const original = parseEnv(loaded);
+          const edits = parseEnv(draft);
+          if (loaded && !edits.duplicates.length) {
+            const merged: EnvEntry[] = [...original.entries];
+            for (const entry of edits.entries) {
+              const index = merged.findIndex((row) => row.key === entry.key);
+              if (index < 0)
+                merged.push({ ...entry, raw: "", start: 0, end: 0 });
+              else merged[index] = { ...merged[index], value: entry.value };
+            }
+            setText(serializeEnv(original, merged));
+          }
+        } catch {
+          // Keep an unfinished draft editable when merging into the remote file fails.
+        }
+      } else setText(loaded);
       setSaved(false);
     } catch (e) {
       if (alive.current && generation === loadId.current)
@@ -183,7 +199,8 @@ export function ProjectEnv({
     }
   }
   function importEntries() {
-    if (!imported || imported.duplicates.length) return;
+    if (!imported || !parsed || validationError || imported.duplicates.length)
+      return;
     let next = [...entries];
     for (const row of imported.entries) {
       const old = next.find((e) => e.key === row.key);
@@ -194,18 +211,27 @@ export function ProjectEnv({
           );
       } else next.push({ ...row, raw: "", start: 0, end: 0 });
     }
-    setEntries(next);
+    try {
+      setText(serializeEnv(parsed, next));
+    } catch (failure) {
+      setError(
+        failure instanceof EnvError
+          ? failure.message
+          : "Cannot import variables.",
+      );
+      return;
+    }
     setPaste("");
     setImported(null);
     setShowPaste(false);
     setSaved(false);
   }
   async function prepare() {
-    if (!base || !file) return;
+    if (!file || validationError) return;
     setBusy(true);
     setError("");
     try {
-      const content = serializeEnv(base, entries);
+      const content = text;
       const result = await invoke<FileReview>("ssh_project_env_review", {
         ...source,
         path: file.path,
@@ -235,9 +261,8 @@ export function ProjectEnv({
     try {
       const receipt = await filesApi.commit(profile.id, current.token);
       if (alive.current && file) {
-        const parsed = parseEnv(pendingContent.current);
-        setBase(parsed);
-        setEntries(parsed.entries);
+        setBase(pendingContent.current);
+        setText(pendingContent.current);
         setFile({
           ...file,
           path: receipt.path,
@@ -263,20 +288,7 @@ export function ProjectEnv({
   }
   const Footer = embedded ? "div" : DialogFooter;
   const content = (
-    <section
-      className="grid gap-4"
-      aria-label="Environment editor"
-      onKeyDown={(event) => {
-        if (
-          (event.ctrlKey || event.metaKey) &&
-          event.key.toLowerCase() === "f"
-        ) {
-          event.preventDefault();
-          searchInput.current?.focus();
-          searchInput.current?.select();
-        }
-      }}
-    >
+    <section className="grid gap-4" aria-label="Environment settings">
       {!embedded && (
         <>
           <DialogHeader>
@@ -293,8 +305,8 @@ export function ProjectEnv({
               onChange={(e) => {
                 setFilename(e.target.value);
                 setFile(null);
-                setBase(null);
-                setEntries([]);
+                setBase("");
+                setText("");
                 setSaved(false);
               }}
             />
@@ -315,109 +327,35 @@ export function ProjectEnv({
       )}
       {(file || embedded) && (
         <>
-          <div className="space-y-2">
-            {visibleEntries.map((e) => (
-              <div
-                className="flex gap-2 sm:grid sm:grid-cols-[minmax(12rem,1fr)_minmax(0,2fr)_auto_auto]"
-                key={e.id}
-              >
-                <Input
-                  aria-label="Variable name"
-                  placeholder="Variable name"
-                  autoComplete="off"
-                  spellCheck={false}
-                  disabled={busy || !!review}
-                  value={e.key}
-                  onChange={(ev) =>
-                    setEntries((old) =>
-                      old.map((a) =>
-                        a.id === e.id ? { ...a, key: ev.target.value } : a,
-                      ),
-                    )
-                  }
-                />
-                <textarea
-                  aria-label={`Value for ${e.key || "new variable"}`}
-                  placeholder="Value"
-                  autoComplete="off"
-                  spellCheck={false}
-                  disabled={busy || !!review}
-                  className={`min-h-10 w-full min-w-0 rounded-md border bg-background px-3 py-2 text-sm ${revealed.includes(e.id) ? "" : "[-webkit-text-security:disc]"}`}
-                  value={e.value}
-                  onChange={(ev) =>
-                    setEntries((old) =>
-                      old.map((a) =>
-                        a.id === e.id ? { ...a, value: ev.target.value } : a,
-                      ),
-                    )
-                  }
-                />
-                <Button
-                  aria-label={`Show or hide ${e.key || "new variable"}`}
-                  variant="ghost"
-                  onClick={() =>
-                    setRevealed((old) =>
-                      old.includes(e.id)
-                        ? old.filter((id) => id !== e.id)
-                        : [...old, e.id],
-                    )
-                  }
-                >
-                  {revealed.includes(e.id) ? "Hide" : "Show"}
-                </Button>
-                <Button
-                  aria-label={`Remove ${e.key || "new variable"}`}
-                  variant="ghost"
-                  disabled={busy || !!review}
-                  onClick={() =>
-                    setEntries((old) => old.filter((a) => a.id !== e.id))
-                  }
-                >
-                  ×
-                </Button>
-              </div>
-            ))}
-          </div>
-          {duplicates.length > 0 && (
+          <EnvTextEditor
+            key={`${profile.id}-${connectionId}-${folder}-${filename}`}
+            label="Environment file"
+            value={text}
+            dirty={hasEdits}
+            disabled={busy || !!review}
+            onChange={(value) => {
+              setText(value);
+              setError("");
+            }}
+          />
+          {validationError && (
             <p role="alert" className="text-xs text-destructive">
-              Duplicate keys: {[...new Set(duplicates)].join(", ")}
+              {validationError}
             </p>
           )}
-          <div className="flex gap-2">
+          {dirty && (
             <Button
-              variant="outline"
-              disabled={busy || !!review || entries.length >= 1000}
+              variant="ghost"
+              disabled={busy || !!review}
               onClick={() => {
-                setSearch("");
-                setEntries((old) => [
-                  ...old,
-                  {
-                    id: crypto.randomUUID(),
-                    key: "",
-                    value: "",
-                    raw: "",
-                    start: 0,
-                    end: 0,
-                  },
-                ]);
+                setText(base);
+                setPaste("");
+                setImported(null);
               }}
             >
-              Add variable
+              Discard changes
             </Button>
-            {dirty && (
-              <Button
-                variant="ghost"
-                disabled={busy || !!review}
-                onClick={() => {
-                  setEntries(base?.entries ?? []);
-                  setPaste("");
-                  setImported(null);
-                }}
-              >
-                Discard changes
-              </Button>
-            )}
-          </div>
+          )}
           <details open={embedded || undefined}>
             <summary className="cursor-pointer text-sm">Paste .env</summary>
             <div className="space-y-2 pt-3">
@@ -427,8 +365,9 @@ export function ProjectEnv({
                 autoComplete="off"
                 spellCheck={false}
                 disabled={busy || !!review}
-                className={`min-h-32 w-full rounded-md border bg-background p-3 font-mono text-xs ${showPaste ? "" : "[-webkit-text-security:disc]"}`}
-                value={paste}
+                className="min-h-32 w-full rounded-md border bg-background p-3 font-mono text-xs"
+                readOnly={!showPaste}
+                value={showPaste ? paste : paste.replace(/[^\s]/g, "•")}
                 onChange={(e) => {
                   setPaste(e.target.value);
                   setImported(null);
@@ -515,7 +454,12 @@ export function ProjectEnv({
                       >
                         Replace all existing
                       </Button>
-                      <Button onClick={importEntries}>Import variables</Button>
+                      <Button
+                        disabled={!!validationError || busy || !!review}
+                        onClick={importEntries}
+                      >
+                        Import variables
+                      </Button>
                     </>
                   )}
                 </div>
@@ -591,33 +535,13 @@ export function ProjectEnv({
             !!paste.trim() ||
             !!imported ||
             !!review ||
-            duplicates.length > 0 ||
-            entries.some((e) => !e.key.trim())
+            !!validationError
           }
           onClick={prepare}
         >
           {busy ? "Working…" : "Review changes"}
         </Button>
       </Footer>
-      {(file || embedded) && (
-        <div className="sticky bottom-0 flex items-center gap-3 border-t bg-background py-2">
-          <Input
-            ref={searchInput}
-            aria-label="Find environment variables"
-            placeholder="Find variables by name"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-          <span className="shrink-0 text-xs text-muted-foreground">
-            {visibleEntries.length} / {entries.length}
-          </span>
-          {hasEdits && (
-            <span role="status" className="shrink-0 text-xs text-amber-500">
-              Unsaved changes
-            </span>
-          )}
-        </div>
-      )}
     </section>
   );
   if (embedded)

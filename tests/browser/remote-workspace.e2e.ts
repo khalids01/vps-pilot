@@ -4999,15 +4999,46 @@ test("Proxy workspace keeps failed drafts and clears configs on hiding",async({p
 
 test("Manage env previews dotenv conflicts and saves only after confirmation",async({page},testInfo)=>{
  await page.getByRole("navigation",{name:"Fixture Alpha tools"}).getByRole("button",{name:"PM2",exact:true}).click();const manager=page.getByRole("region",{name:"PM2",exact:true});await manager.getByRole("button",{name:"Actions for web",exact:true}).click();await page.getByRole("menuitem",{name:"Manage env",exact:true}).click();
- const env=page.getByRole("dialog",{name:"Manage env · web",exact:true});await expect(env.getByLabel("Value for TOKEN",{exact:true})).toHaveValue("fixture-env-secret");await expect(env.getByLabel("Value for TOKEN",{exact:true})).toHaveCSS("-webkit-text-security","disc");
- await env.getByText("Paste .env",{exact:true}).click();await env.getByLabel("Paste environment variables",{exact:true}).fill('API_URL=https://new.invalid\nADDED="hello # world"\nADDED=last-value');await env.getByRole("button",{name:"Preview import",exact:true}).click();await expect(env).toContainText("Repeated keys: ADDED");await env.getByRole("button",{name:"Keep last occurrence",exact:true}).click();await env.getByRole("button",{name:"Replace all existing",exact:true}).click();await env.getByRole("button",{name:"Import variables",exact:true}).click();
- await expect(env.getByLabel("Value for API_URL",{exact:true})).toHaveValue("https://new.invalid");await expect(env.getByLabel("Value for ADDED",{exact:true})).toHaveValue("last-value");await env.getByRole("button",{name:"Remove TOKEN",exact:true}).click();await env.getByRole("button",{name:"Review changes",exact:true}).click();expect(await page.evaluate(()=>(window as any).__envContent??null)).toBeNull();await expect(env).toContainText("owner only");await env.getByRole("button",{name:"Confirm save",exact:true}).click();await expect(env.getByRole("status")).toHaveText("Environment saved.");expect(await page.evaluate(()=>(window as any).__envContent)).toContain("# keep");expect(await page.evaluate(()=>JSON.stringify({...localStorage}))).not.toContain("fixture-env-secret");
- await page.setViewportSize({width:390,height:844});expect(await env.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);await page.screenshot({path:testInfo.outputPath("manage-env-mobile.png"),animations:"disabled"});await env.getByRole("button",{name:"Done",exact:true}).click();await expect(page.getByLabel("Value for API_URL",{exact:true})).toHaveCount(0);
+ const env=page.getByRole("dialog",{name:"Manage env · web",exact:true});
+ const editor=env.getByLabel("Environment file",{exact:true});
+ await expect(editor).toHaveValue(/•/);
+ await expect(editor).not.toHaveValue(/fixture-env-secret/);
+ await env.getByRole("button",{name:"Show values",exact:true}).click();
+ await expect(editor).toHaveValue(/TOKEN=fixture-env-secret/);
+ await editor.press("Control+f");
+ await expect(env.getByLabel("Find in environment")).toBeFocused();
+ await env.getByLabel("Find in environment").fill("fixture-env-secret");
+ await env.getByRole("button",{name:"Next",exact:true}).click();
+ expect(await editor.evaluate((element: HTMLTextAreaElement)=>element.value.slice(element.selectionStart, element.selectionEnd))).toBe("fixture-env-secret");
+ await env.getByLabel("Replace in environment").fill("rotated");
+ await env.getByRole("button",{name:"Replace all",exact:true}).click();
+ await expect(editor).toHaveValue(/TOKEN=rotated/);
+ await env.getByText("Paste .env",{exact:true}).click();
+ await env.getByRole("button",{name:"Show paste",exact:true}).click();
+ await env.getByLabel("Paste environment variables",{exact:true}).fill('API_URL=https://new.invalid\nADDED="hello # world"\nADDED=last-value');
+ await env.getByRole("button",{name:"Preview import",exact:true}).click();
+ await expect(env).toContainText("Repeated keys: ADDED");
+ await env.getByRole("button",{name:"Keep last occurrence",exact:true}).click();
+ await env.getByRole("button",{name:"Replace all existing",exact:true}).click();
+ await env.getByRole("button",{name:"Import variables",exact:true}).click();
+ await expect(editor).toHaveValue(/API_URL=https:\/\/new.invalid/);
+ await expect(editor).toHaveValue(/ADDED=last-value/);
+ await env.getByRole("button",{name:"Hide values",exact:true}).click();
+ await expect(editor).not.toHaveValue(/rotated/);
+ await env.getByRole("button",{name:"Review changes",exact:true}).click();
+ expect(await page.evaluate(()=>(window as any).__envContent??null)).toBeNull();
+ await expect(env).toContainText("owner only");
+ await env.getByRole("button",{name:"Confirm save",exact:true}).click();
+ await expect(env.getByText("Environment saved.",{exact:true})).toBeVisible();
+ expect(await page.evaluate(()=>(window as any).__envContent)).toContain("# keep");
+ expect(await page.evaluate(()=>JSON.stringify({...localStorage}))).not.toContain("fixture-env-secret");
+
+ await page.setViewportSize({width:390,height:844});expect(await env.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);await page.screenshot({path:testInfo.outputPath("manage-env-mobile.png"),animations:"disabled"});await env.getByRole("button",{name:"Done",exact:true}).click();await expect(page.getByLabel("Environment file",{exact:true})).toHaveCount(0);
 });
 
 
 test("Manage env blocks duplicate names and clears on app hiding",async({page})=>{
- await page.getByRole("navigation",{name:"Fixture Alpha tools"}).getByRole("button",{name:"PM2",exact:true}).click();const manager=page.getByRole("region",{name:"PM2",exact:true});await manager.getByRole("button",{name:"Actions for web",exact:true}).click();await page.getByRole("menuitem",{name:"Manage env",exact:true}).click();const env=page.getByRole("dialog",{name:"Manage env · web",exact:true});await expect(env.getByLabel("Variable name",{exact:true})).toHaveCount(2);await env.getByLabel("Variable name",{exact:true}).nth(1).fill("API_URL");await expect(env.getByRole("alert")).toContainText("Duplicate keys: API_URL");await expect(env.getByRole("button",{name:"Review changes",exact:true})).toBeDisabled();await page.evaluate(()=>{Object.defineProperty(document,"hidden",{configurable:true,get:()=>true});document.dispatchEvent(new Event("visibilitychange"));});await expect(env).toHaveCount(0);expect(await page.evaluate(()=>JSON.stringify({...localStorage}))).not.toContain("fixture-env-secret");
+ await page.getByRole("navigation",{name:"Fixture Alpha tools"}).getByRole("button",{name:"PM2",exact:true}).click();const manager=page.getByRole("region",{name:"PM2",exact:true});await manager.getByRole("button",{name:"Actions for web",exact:true}).click();await page.getByRole("menuitem",{name:"Manage env",exact:true}).click();const env=page.getByRole("dialog",{name:"Manage env · web",exact:true});await env.getByRole("button",{name:"Show values",exact:true}).click();await env.getByLabel("Environment file",{exact:true}).fill("API_URL=first\nAPI_URL=second");await expect(env.getByRole("alert")).toContainText("Duplicate keys: API_URL");await expect(env.getByRole("button",{name:"Review changes",exact:true})).toBeDisabled();await page.evaluate(()=>{Object.defineProperty(document,"hidden",{configurable:true,get:()=>true});document.dispatchEvent(new Event("visibilitychange"));});await expect(env).toHaveCount(0);expect(await page.evaluate(()=>JSON.stringify({...localStorage}))).not.toContain("fixture-env-secret");
 });
 
 
@@ -5017,7 +5048,7 @@ test("all modals stay below both tab bars at different zooms", async ({page}, te
   await manager.getByRole("button",{name:"Actions for web",exact:true}).click();
   await page.getByRole("menuitem",{name:"Manage env",exact:true}).click();
   const dialog=page.getByRole("dialog",{name:"Manage env · web",exact:true});
-  await expect(dialog.getByLabel("Value for TOKEN",{exact:true})).toBeVisible();
+  await expect(dialog.getByLabel("Environment file",{exact:true})).toBeVisible();
   for(const zoom of [1, .8, 1.5]) {
     await page.evaluate(zoom=>{document.documentElement.style.zoom=String(zoom);},zoom);
     await expect.poll(async()=>{

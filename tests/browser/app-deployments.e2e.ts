@@ -83,7 +83,7 @@ test("new app key, clone, example env and workflow save use the existing modal s
   await expect(env.getByLabel("Variable name")).toHaveValue("TOKEN");
   await env.getByRole("button", { name: "Review changes" }).click();
   await env.getByRole("button", { name: "Confirm save" }).click();
-  await expect(env.getByRole("status")).toHaveText("Environment saved.");
+  await expect(env.getByText("Environment saved.", { exact: true })).toBeVisible();
 
   await dialog.getByLabel("Domain (optional)").fill("web.example.com");
   await dialog.getByRole("button", { name: "Continue", exact: true }).click();
@@ -220,22 +220,19 @@ test("workflow setup accepts actual environment values before cloning and saves 
   await dialog.getByRole("button", { name: "Test repository access", exact: true }).click();
   await dialog.getByRole("button", { name: "2. Setup", exact: true }).click();
   const env = dialog.getByRole("region", { name: "Environment values" });
-  await env.getByLabel("Paste environment variables", { exact: true }).fill('DATABASE_URL="postgres://fixture:secret@localhost/app"\nTOKEN=entered-value');
-  await env.getByRole("button", { name: "Preview import", exact: true }).click();
-  await env.getByRole("button", { name: "Import variables", exact: true }).click();
-  await expect(env.getByLabel("Value for TOKEN", { exact: true })).toHaveValue("entered-value");
+  const editor = env.getByLabel("Environment file", { exact: true });
+  await env.getByRole("button", { name: "Show values", exact: true }).click();
+  await editor.fill('DATABASE_URL="postgres://fixture:secret@localhost/app"\nTOKEN=entered-value');
   await expect(dialog.getByLabel("Environment file inside repo", { exact: true })).toHaveValue(".env");
   await dialog.getByRole("button", { name: "3. Review", exact: true }).click();
   await expect(dialog.getByRole("alert")).toContainText("Save or discard environment changes");
   await dialog.getByRole("button", { name: "1. Repository", exact: true }).click();
   await dialog.getByRole("button", { name: "2. Setup", exact: true }).click();
-  await expect(env.getByLabel("Value for TOKEN", { exact: true })).toHaveValue("entered-value");
+  await expect(editor).toHaveValue(/TOKEN=entered-value/);
   await dialog.getByRole("button", { name: "Clone / prepare repository", exact: true }).click();
-  await expect(env.getByLabel("Value for TOKEN", { exact: true })).toHaveValue("entered-value");
-  await expect(env.getByLabel("Value for DATABASE_URL", { exact: true })).toHaveValue("postgres://fixture:secret@localhost/app");
-  await env.getByRole("button", { name: "Add variable", exact: true }).click();
-  await env.getByLabel("Variable name", { exact: true }).last().fill("CUSTOM_KEY");
-  await env.getByLabel("Value for CUSTOM_KEY", { exact: true }).fill("actual-value");
+  await expect(editor).toHaveValue(/TOKEN=entered-value/);
+  await expect(editor).toHaveValue(/postgres:\/\/fixture:secret@localhost\/app/);
+  await editor.fill((await editor.inputValue()) + "\nCUSTOM_KEY=actual-value");
   await env.getByRole("button", { name: "Review changes", exact: true }).click();
   expect(await page.evaluate(() => (window as any).__envValue)).toBeUndefined();
   await env.getByRole("button", { name: "Confirm save", exact: true }).click();
