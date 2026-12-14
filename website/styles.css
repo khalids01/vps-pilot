@@ -265,6 +265,10 @@ h2 {
   border-radius: 20px;
   padding: 2px 8px;
 }
+.download-card:only-child {
+  grid-column: 1 / -1;
+  width: min(100%, 540px);
+}
 .download-card h3 {
   font-size: 24px;
   margin: 0 0 8px;

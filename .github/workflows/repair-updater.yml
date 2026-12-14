@@ -1,9 +1,6 @@
 name: Repair published updater manifest
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: [.github/workflows/repair-updater.yml]
 permissions:
   contents: write
 concurrency:
@@ -44,7 +41,10 @@ jobs:
             const oldDigest = crypto.createHash('sha256').update(original).digest('hex');
             if (!sums.split('\n').includes(oldDigest + '  latest.json')) throw new Error('Manifest checksum mismatch');
             const manifest = JSON.parse(original.toString('utf8'));
-            const platforms = ['linux-x86_64', 'linux-x86_64-appimage', 'linux-x86_64-deb', 'linux-x86_64-rpm', 'windows-x86_64', 'windows-x86_64-nsis', 'windows-x86_64-msi', 'darwin-aarch64', 'darwin-aarch64-app', 'darwin-x86_64', 'darwin-x86_64-app'];
+            const platforms = [
+              'linux-x86_64', 'linux-x86_64-appimage', 'linux-x86_64-deb', 'linux-x86_64-rpm',
+              // 'windows-x86_64', 'windows-x86_64-nsis', 'windows-x86_64-msi', 'darwin-aarch64', 'darwin-aarch64-app', 'darwin-x86_64', 'darwin-x86_64-app',
+            ];
             if (manifest.version !== version || JSON.stringify(Object.keys(manifest.platforms).sort()) !== JSON.stringify(platforms.sort())) {
               throw new Error('Unexpected manifest version or platform set');
             }

@@ -20,12 +20,13 @@ resolve to the latest published version; the page does not call the GitHub API.
 | Platform | Downloads |
 | --- | --- |
 | Linux x64 | [DEB](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-linux-x64.deb) · [AppImage](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-linux-x64.AppImage) · [RPM](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-linux-x64.rpm) |
+<!--
 | Windows x64 | [Installer](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-windows-x64-setup.exe) · [MSI](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-windows-x64.msi) |
 | macOS | [Apple Silicon](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-macos-apple-silicon.dmg) · [Intel](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-macos-intel.dmg) |
+-->
 
 All releases include `SHA256SUMS.txt` and immutable versioned assets.
-Windows installers are unsigned. macOS builds use ad-hoc signing and are not
-notarized.
+Current desktop builds are published for Linux x64.
 
 ## What it does
 

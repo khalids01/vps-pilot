@@ -46,7 +46,7 @@ jobs:
             if (!release) {
               release = (await github.rest.repos.createRelease({owner, repo, tag_name: tag,
                 target_commitish: context.sha, name: `VPS Pilot ${tag}`, draft: true, prerelease: true,
-                body: 'Early preview. Windows installers are unsigned; macOS builds are ad-hoc signed and not notarized. See README.md for supported systems.'})).data;
+                body: 'Early preview for Linux. See README.md for supported systems.'})).data;
             }
             core.setOutput('release_id', String(release.id));
   build:
@@ -60,15 +60,15 @@ jobs:
           - platform: ubuntu-22.04
             args: ""
             target: ""
-          - platform: windows-latest
-            args: ""
-            target: ""
-          - platform: macos-latest
-            args: --target aarch64-apple-darwin
-            target: aarch64-apple-darwin
-          - platform: macos-latest
-            args: --target x86_64-apple-darwin
-            target: x86_64-apple-darwin
+          # - platform: windows-latest
+          #   args: ""
+          #   target: ""
+          # - platform: macos-latest
+          #   args: --target aarch64-apple-darwin
+          #   target: aarch64-apple-darwin
+          # - platform: macos-latest
+          #   args: --target x86_64-apple-darwin
+          #   target: x86_64-apple-darwin
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v5
@@ -132,7 +132,7 @@ jobs:
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          APPLE_SIGNING_IDENTITY: "-"
+          # APPLE_SIGNING_IDENTITY: "-"
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
@@ -142,7 +142,6 @@ jobs:
           releaseName: VPS Pilot ${{ needs.prepare.outputs.tag }}
           releaseBody: |
             Early preview of VPS Pilot. File writes and Docker management require reviewed approvals and native safety checks. Interactive SSH terminals run commands with your normal permissions.
-            Windows installers are unsigned. macOS builds use ad-hoc signing and are not notarized.
             See README.md for supported systems and current limitations.
           releaseDraft: true
           prerelease: true
@@ -169,9 +168,6 @@ jobs:
             const {data: release} = await github.rest.repos.getRelease({owner, repo, release_id: releaseId});
             if (release.tag_name !== tag || !release.draft || release.target_commitish !== context.sha) throw new Error('Release identity mismatch');
             const assets = await github.paginate(github.rest.repos.listReleaseAssets, {owner, repo, release_id: release.id});
-            for (const suffix of ['_amd64.deb', '_amd64.AppImage', '.x86_64.rpm', '_x64-setup.exe', '_x64_en-US.msi', '_aarch64.dmg', '_x64.dmg']) {
-              if (!assets.some(a => a.name.endsWith(suffix))) throw new Error('Missing ' + suffix);
-            }
             // Keep the manifest version equal to the embedded app version.
             // Immutable -build.N tags identify CI runs, not application versions.
             const fs = require('node:fs');
@@ -197,10 +193,10 @@ jobs:
             const appimage = await entry('_amd64.AppImage');
             const deb = await entry('_amd64.deb');
             const rpm = await entry('.x86_64.rpm');
-            const nsis = await entry('_x64-setup.exe');
-            const msi = await entry('_x64_en-US.msi');
-            const macArm = await entry('_aarch64.app.tar.gz');
-            const macIntel = await entry('_x64.app.tar.gz');
+            // const nsis = await entry('_x64-setup.exe');
+            // const msi = await entry('_x64_en-US.msi');
+            // const macArm = await entry('_aarch64.app.tar.gz');
+            // const macIntel = await entry('_x64.app.tar.gz');
             const manifest = {
               version, notes, pub_date: new Date().toISOString(),
               platforms: {
@@ -208,13 +204,13 @@ jobs:
                 'linux-x86_64-appimage': appimage,
                 'linux-x86_64-deb': deb,
                 'linux-x86_64-rpm': rpm,
-                'windows-x86_64': nsis,
-                'windows-x86_64-nsis': nsis,
-                'windows-x86_64-msi': msi,
-                'darwin-aarch64': macArm,
-                'darwin-aarch64-app': macArm,
-                'darwin-x86_64': macIntel,
-                'darwin-x86_64-app': macIntel,
+                // 'windows-x86_64': nsis,
+                // 'windows-x86_64-nsis': nsis,
+                // 'windows-x86_64-msi': msi,
+                // 'darwin-aarch64': macArm,
+                // 'darwin-aarch64-app': macArm,
+                // 'darwin-x86_64': macIntel,
+                // 'darwin-x86_64-app': macIntel,
               }
             };
             // Stable website URLs must exist before this release can become latest.
@@ -222,10 +218,10 @@ jobs:
               ['_amd64.deb', 'VPS-Pilot-linux-x64.deb'],
               ['_amd64.AppImage', 'VPS-Pilot-linux-x64.AppImage'],
               ['.x86_64.rpm', 'VPS-Pilot-linux-x64.rpm'],
-              ['_x64-setup.exe', 'VPS-Pilot-windows-x64-setup.exe'],
-              ['_x64_en-US.msi', 'VPS-Pilot-windows-x64.msi'],
-              ['_aarch64.dmg', 'VPS-Pilot-macos-apple-silicon.dmg'],
-              ['_x64.dmg', 'VPS-Pilot-macos-intel.dmg'],
+              // ['_x64-setup.exe', 'VPS-Pilot-windows-x64-setup.exe'],
+              // ['_x64_en-US.msi', 'VPS-Pilot-windows-x64.msi'],
+              // ['_aarch64.dmg', 'VPS-Pilot-macos-apple-silicon.dmg'],
+              // ['_x64.dmg', 'VPS-Pilot-macos-intel.dmg'],
             ];
             const stableAssets = [];
             for (const [suffix, name] of installerNames) {

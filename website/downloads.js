@@ -11,6 +11,7 @@ const platforms = [
       ["Fedora / RHEL", "VPS-Pilot-linux-x64.rpm"],
     ],
   },
+  /*
   {
     name: "macOS",
     icon: "⌘",
@@ -33,6 +34,7 @@ const platforms = [
       ["Installer .msi", "VPS-Pilot-windows-x64.msi"],
     ],
   },
+  */
 ];
 function element(tag, text, className) {
   const node = document.createElement(tag);
