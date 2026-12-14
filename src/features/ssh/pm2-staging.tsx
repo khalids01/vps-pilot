@@ -213,7 +213,7 @@ export function Pm2Staging({
               ? `${sibling}-${process.name}`
               : sibling,
             workdir,
-            deployKey: production?.deployKey ?? !!info.deployKey,
+            deployKey: production?.deployKey ?? false,
             envFile: sourceEnv,
             commands: production?.commands ??
               steps ?? ["git pull --ff-only", ...blank.commands],

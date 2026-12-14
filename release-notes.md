@@ -1,4 +1,4 @@
-# VPS Pilot 0.3.0
+# VPS Pilot 0.3.1
 
-- Publish Linux x64 desktop builds in AppImage, DEB, and RPM formats.
-- Pause Windows and macOS builds and show Linux downloads on the landing page.
+- Fix PM2 staging inspection for existing HTTPS and SSH Git remotes, including SSH aliases.
+- Reuse repository access from the VPS checkout while keeping HTTPS credentials out of saved staging workflows.

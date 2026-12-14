@@ -61,7 +61,16 @@ impl App {
         Ok(())
     }
     fn validate(&self) -> Result<(), String> {
-        self.validate_repository()?;
+        if self.staging_source.is_some() && !self.deploy_key {
+            if self.repository.is_empty()
+                || self.repository.len() > 512
+                || self.repository.chars().any(char::is_control)
+            {
+                return Err("Choose a supported HTTPS or SSH repository.".into());
+            }
+        } else {
+            self.validate_repository()?;
+        }
         let name = |v: &str| {
             !v.is_empty()
                 && v != "."

@@ -31,6 +31,25 @@ class DeploymentTests(unittest.TestCase):
         for value in ['https://token@github.com/a/b', 'https://github.com/a/b?x=y', 'git@github.com:../x', 'https://evil.test/a/b']:
             with self.assertRaises(a.Refused): a.repo(value)
 
+    def test_staging_uses_existing_git_remote_without_projecting_credentials(self):
+        self.assertEqual(a.staging_remote('github-work:team/repo.git'), 'github-work:team/repo.git')
+        self.assertEqual(a.staging_remote('git@gitlab.example:group/subgroup/repo.git'), 'git@gitlab.example:group/subgroup/repo.git')
+        for origin in ('ext::echo bad', 'file:///tmp/repo', 'github-work:../repo', 'https://github.com/a/b?token=private'):
+            with self.assertRaises(a.Refused):
+                a.staging_remote(origin)
+        source = self.home / 'production'
+        subprocess.run(['git', 'init', '-q', str(source)], check=True)
+        subprocess.run(['git', '-C', str(source), 'remote', 'add', 'origin',
+                        'https://user:fixture-token@github.com/team/repo.git'], check=True)
+        config = {**self.config, 'repository': 'https://github.com/team/repo.git',
+                  'stagingSource': json.dumps(['production', str(source)])}
+        out = a.staging_git_env(config, self.env)
+        index = int(self.env.get('GIT_CONFIG_COUNT', '0'))
+        self.assertEqual(out[f'GIT_CONFIG_KEY_{index}'], 'http.https://github.com/team/repo.git.extraHeader')
+        self.assertTrue(out[f'GIT_CONFIG_VALUE_{index}'].startswith('Authorization: Basic '))
+        self.assertEqual(a.staging_remote('https://user:fixture-token@github.com/team/repo.git'), config['repository'])
+        self.assertNotIn('fixture-token', json.dumps(config))
+
     def test_key_generation_reuse_permissions_and_no_private_projection(self):
         directory, key, public = a.key_info('example/repository', self.namespace, self.env, create=True)
         self.assertTrue(public.startswith('ssh-ed25519 '))

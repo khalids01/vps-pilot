@@ -26,6 +26,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import urllib.parse
 
 
 class Refused(Exception):
@@ -55,6 +56,65 @@ def repo(value):
     match = re.fullmatch(r'(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?', value)
     require(match and all(part not in ('.', '..') for part in match.groups()), 'Enter a GitHub.com repository URL without credentials or query parameters.')
     return '/'.join(match.groups())
+
+
+STAGING_REMOTE = re.compile(
+    r'(?:https://[A-Za-z0-9][A-Za-z0-9.-]*(?::[0-9]{1,5})?/|'
+    r'ssh://(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9.-]*(?::[0-9]{1,5})?/|'
+    r'(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9.-]*:)'
+    r'(?P<path>[A-Za-z0-9_./~-]+)'
+)
+
+def staging_remote(origin):
+    # Keep HTTPS userinfo on the VPS. Only a clean clone URL crosses IPC.
+    url = urllib.parse.urlsplit(origin) if origin.startswith('https://') else None
+    clean = urllib.parse.urlunsplit(url._replace(netloc=url.netloc.rsplit('@', 1)[-1])) if url else origin
+    match = STAGING_REMOTE.fullmatch(clean)
+    require(len(clean) <= 512 and match and match['path'].strip('/') and
+            ('://' not in clean or clean.startswith(('https://', 'ssh://'))) and
+            not any(part in ('.', '..') for part in match['path'].split('/')),
+            'Staging needs an HTTPS or SSH Git remote with a repository path and no query or fragment.')
+    return clean
+
+
+def repository_id(config, origin):
+    if not config.get('stagingSource') or config['deployKey']:
+        return repo(origin)
+    with contextlib.suppress(Refused):
+        return repo(origin)
+    require(staging_remote(origin) == origin, "Staging workflows require a credential-free repository URL.")
+    return origin
+
+
+def staging_git_env(config, env):
+    if not config.get('stagingSource') or config['deployKey']:
+        return env
+    _, source = json.loads(config['stagingSource'])
+    source = no_links(pathlib.Path(source))
+    _, raw = command(['git', 'config', '--local', '--get', 'remote.origin.url'], env=env, cwd=source)
+    origin = raw.decode().strip()
+    clean = staging_remote(origin)
+    require(clean == config['repository'], 'The source repository changed. Reopen staging settings.')
+    # Let Git resolve SSH aliases, credential helpers and URL rewrites normally.
+    # Source-only HTTPS credentials are an in-memory Git header, never argv or clone config.
+    updated = dict(env)
+    if not clean.startswith('https://') and 'GIT_SSH_COMMAND' not in updated:
+        code, ssh = command(['git', 'config', '--local', '--get', 'core.sshCommand'], env=env, cwd=source)
+        if code == 0 and ssh.strip():
+            updated['GIT_SSH_COMMAND'] = ssh.decode().strip()
+    if clean != origin:
+        url = urllib.parse.urlsplit(origin)
+        user = urllib.parse.unquote(url.username or '')
+        password = urllib.parse.unquote(url.password or '')
+        credential = base64.b64encode(f'{user}:{password}'.encode()).decode()
+        updated = {key: value for key, value in updated.items() if not key.startswith('GIT_TRACE')}
+        count = int(updated.get('GIT_CONFIG_COUNT', '0'))
+        updated.update({'GIT_CONFIG_COUNT': str(count + 2),
+                        f'GIT_CONFIG_KEY_{count}': 'http.' + clean + '.extraHeader',
+                        f'GIT_CONFIG_VALUE_{count}': 'Authorization: Basic ' + credential,
+                        f'GIT_CONFIG_KEY_{count + 1}': 'http.' + clean + '.followRedirects',
+                        f'GIT_CONFIG_VALUE_{count + 1}': 'false'})
+    return updated
 
 
 def no_links(path, missing=False):
@@ -373,9 +433,10 @@ def clone(config, folder, owner_repo, env):
     if folder.exists():
         owned(folder, config, owner_repo)
         origin = checked(['git', 'config', '--local', '--get', 'remote.origin.url'], env=env, cwd=folder).decode().strip()
-        require(repo(origin).lower() == owner_repo.lower(), 'Repository origin changed. Review the deployment.')
+        require(repository_id(config, origin).lower() == owner_repo.lower(), 'Repository origin changed. Review the deployment.')
         verify_branch(config, folder, env)
         return
+    git_access = staging_git_env(config, env)
     create_clone_parent(config, folder, env)
     stage = pathlib.Path(tempfile.mkdtemp(prefix='.vps-pilot-clone-', dir=folder.parent))
     try:
@@ -384,7 +445,7 @@ def clone(config, folder, owner_repo, env):
         if config['branch']:
             args += ['--branch', config['branch']]
         url = 'git@github.com:' + owner_repo + '.git' if config['deployKey'] else config['repository']
-        checked([*args, '--', url, str(target)], env=env, seconds=300)
+        checked([*args, '--', url, str(target)], env=git_access, seconds=300)
         no_links(target / '.git')
         write_private(target / '.git' / 'vps-pilot-deployment.json', json.dumps({'id': config['id'], 'repo': owner_repo, 'folder': str(folder)}))
         if config['deployKey']:
@@ -683,7 +744,10 @@ def deploy(config, folder, owner_repo, env):
     step(2, "Verify environment file", verify_environment)
     runenv = {**env, 'PORT': str(config['port'])}
     for index, user_command in enumerate(config['commands'], 3):
-        step(index, user_command, lambda c=user_command: checked(['/bin/bash', '-c', c], env=runenv, cwd=workdir, seconds=900))
+        if config.get('stagingSource') and user_command.strip() == 'git pull --ff-only':
+            step(index, user_command, lambda: checked(['git', 'pull', '--ff-only'], env=staging_git_env(config, runenv), cwd=workdir, seconds=900))
+        else:
+            step(index, user_command, lambda c=user_command: checked(['/bin/bash', '-c', c], env=runenv, cwd=workdir, seconds=900))
     if config.get('stagingSource'):
         verify_branch(config, folder, env)
     if not start_pm2:
@@ -753,12 +817,12 @@ def main(request):
         git = ['git', '-c', 'core.fsmonitor=false']
         root = no_links(pathlib.Path(checked([*git, 'rev-parse', '--show-toplevel'], env=env, cwd=folder).decode().strip()))
         origin = checked([*git, 'config', '--local', '--get', 'remote.origin.url'], env=env, cwd=root).decode().strip()
-        repo(origin)
+        clean_origin = staging_remote(origin)
         occupied = reserved_ports(env)
         ports = [port for port in range(3000, 65536) if port not in occupied][:64]
-        emit(status='result', repository=origin, root=str(root),
+        emit(status='result', repository=clean_origin, root=str(root),
              workdir='' if folder == root else str(folder.relative_to(root)),
-             deployKey=not origin.startswith('https://'), ports=ports)
+             ports=ports)
         return
     home, env, namespace = context()
     lockfd = os.open(namespace / 'operation.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
@@ -773,7 +837,7 @@ def main(request):
             resources.callback(os.close, pm2_lock)
             private_file(pm2_home / 'vps-pilot-deploy.lock')
             fcntl.flock(pm2_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        owner_repo = repo(config['repository'])
+        owner_repo = repository_id(config, config['repository'])
         if operation == 'key':
             _, _, public = key_info(owner_repo, namespace, env, create=True)
             emit(status='result', publicKey=public)

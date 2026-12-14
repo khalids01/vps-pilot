@@ -34,7 +34,6 @@ export interface AppReceipt {
   repository?: string;
   root?: string;
   workdir?: string;
-  deployKey?: boolean;
   ports?: number[];
   available?: boolean;
   publicKey?: string;
@@ -80,7 +79,10 @@ export function newApp(profileId: string): NewApp {
   };
 }
 export function appIssue(app: NewApp) {
-  if (!githubRepository(app.repository))
+  if (
+    (!app.stagingSource || app.deployKey) &&
+    !githubRepository(app.repository)
+  )
     return "Enter a GitHub repository URL without credentials.";
   if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(app.name))
     return "Use a process name with letters, numbers, dots, dashes or underscores.";
