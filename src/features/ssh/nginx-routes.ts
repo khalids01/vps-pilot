@@ -1,8 +1,17 @@
 import type { ProxyFile } from "./proxy-workspace-types";
 
-type Directive = { name: string; args: string[]; children: Directive[] };
+type Directive = {
+  name: string;
+  args: string[];
+  children: Directive[];
+  start: number;
+  end: number;
+};
 export interface NginxRoute {
   file: string;
+  start?: number;
+  end?: number;
+  scheme?: "http" | "https";
   domains: string;
   listen: string;
   location: string;
@@ -12,16 +21,19 @@ export interface NginxRoute {
 // Tokenize quoted values and comments before reading blocks, so braces inside
 // strings and comments cannot attach a destination to another server.
 function directives(source: string): Directive[] {
-  const tokens =
-    source.match(
+  const tokens = [
+    ...source.matchAll(
       /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|#[^\n]*|[{};]|[^\s{};"'#]+/g,
-    ) ?? [];
+    ),
+  ];
   let index = 0;
   function block(nested: boolean): Directive[] {
     const result: Directive[] = [];
     let words: string[] = [];
+    let start = 0;
     while (index < tokens.length) {
-      const token = tokens[index++];
+      const match = tokens[index++];
+      const token = match[0];
       if (token.startsWith("#")) continue;
       if (token === "}") {
         if (!nested || words.length) throw Error("Unbalanced configuration");
@@ -33,9 +45,14 @@ function directives(source: string): Directive[] {
           name: words[0],
           args: words.slice(1),
           children: token === "{" ? block(true) : [],
+          start,
+          end: tokens[index - 1].index + tokens[index - 1][0].length,
         });
         words = [];
-      } else words.push(token.replace(/^(["'])(.*)\1$/s, "$2"));
+      } else {
+        if (!words.length) start = match.index;
+        words.push(token.replace(/^(["'])(.*)\1$/s, "$2"));
+      }
     }
     if (nested || words.length) throw Error("Incomplete configuration");
     return result;
@@ -110,6 +127,8 @@ export function nginxRoutes(files: ProxyFile[]): NginxRoute[] {
             ) {
               routes.push({
                 file: file.path,
+                start: node.start,
+                end: node.end,
                 domains,
                 listen,
                 location,
@@ -125,6 +144,8 @@ export function nginxRoutes(files: ProxyFile[]): NginxRoute[] {
           if (!found)
             routes.push({
               file: file.path,
+              start: node.start,
+              end: node.end,
               domains,
               listen,
               location,

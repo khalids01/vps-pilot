@@ -1,14 +1,25 @@
 # WORKER is fixed native source, supplied by Rust; private request only on stdin.
-import json, os, select, signal, subprocess, sys, time
+import json, os, select, signal, socket, ssl, subprocess, sys, time
 
 def main():
     raw = sys.stdin.buffer.readline(3 * 1024 * 1024)
     request = json.loads(raw)
     password = request.pop('password', '')
+    if request.get('operation') == 'certificate':
+        host = request['host']
+        try:
+            with socket.create_connection((host, 443), timeout=6) as connection:
+                with ssl.create_default_context().wrap_socket(connection, server_hostname=host) as tls:
+                    return {'message': 'Certificate verified · expires ' + tls.getpeercert()['notAfter']}
+        except ssl.SSLCertVerificationError:
+            raise ValueError('Certificate failed hostname, trust, or expiry checks.') from None
+        except OSError:
+            raise ValueError('Could not reach the HTTPS listener for this hostname.') from None
     inspection = request.get('operation') == 'inspect'
     if inspection:
         request['operation'] = 'inventory'
-    if os.geteuid() == 0 or inspection or str(request.get('instanceId', '')).startswith('podman-user:'):
+    account_only = request.pop('accountOnly', False)
+    if os.geteuid() == 0 or inspection or account_only or str(request.get('instanceId', '')).startswith('podman-user:'):
         scope = {'__name__': 'proxy_workspace'}
         exec(WORKER, scope)
         return scope['main'](request)

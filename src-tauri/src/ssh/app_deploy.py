@@ -135,13 +135,13 @@ def checked(args, **kwargs):
     return data
 
 
-def context():
+def context(create_namespace=True):
     home = pathlib.Path.home()
     roots = sorted((home / '.nvm/versions/node').glob('*/bin'), reverse=True)
     roots += [home / '.bun/bin', home / '.local/bin', home / '.npm-global/bin', pathlib.Path('/usr/local/bin'), pathlib.Path('/usr/bin'), pathlib.Path('/bin')]
     env = {**os.environ, 'PATH': ':'.join(map(str, roots)), 'GIT_TERMINAL_PROMPT': '0', 'GIT_ASKPASS': '/bin/false', 'SSH_ASKPASS': '/bin/false', 'SSH_ASKPASS_REQUIRE': 'never', 'GCM_INTERACTIVE': 'never', 'NO_COLOR': '1'}
     # mkdir only our own immediate namespace; do not touch user SSH configuration.
-    namespace = private_dir(home / '.vps-pilot-deploy')
+    namespace = private_dir(home / '.vps-pilot-deploy') if create_namespace else None
     return home, env, namespace
 
 
@@ -363,11 +363,18 @@ def owned(folder, config, owner_repo):
     return marker, data
 
 
+def verify_branch(config, folder, env):
+    if config['branch']:
+        branch = checked(['git', 'symbolic-ref', '--quiet', '--short', 'HEAD'], env=env, cwd=folder).decode().strip()
+        require(branch == config['branch'], 'Checkout branch changed. Review the deployment.')
+
+
 def clone(config, folder, owner_repo, env):
     if folder.exists():
         owned(folder, config, owner_repo)
         origin = checked(['git', 'config', '--local', '--get', 'remote.origin.url'], env=env, cwd=folder).decode().strip()
         require(repo(origin).lower() == owner_repo.lower(), 'Repository origin changed. Review the deployment.')
+        verify_branch(config, folder, env)
         return
     create_clone_parent(config, folder, env)
     stage = pathlib.Path(tempfile.mkdtemp(prefix='.vps-pilot-clone-', dir=folder.parent))
@@ -651,20 +658,22 @@ def step(index, label, action):
 
 
 def deploy(config, folder, owner_repo, env):
-    pm2 = shutil.which('pm2', path=env['PATH'])
-    require(pm2, 'PM2 is not installed for this account. Install the JS stack in Quick Setup first.')
-    require(shutil.which('ps', path=env['PATH']), 'PM2 process-tree handling requires ps (procps). Install it before deploying.')
+    start_pm2 = config.get('startPm2', True)
+    pm2 = shutil.which('pm2', path=env['PATH']) if start_pm2 else None
+    require(not start_pm2 or pm2, 'PM2 is not installed for this account. Install the JS stack in Quick Setup first.')
+    require(not start_pm2 or shutil.which('ps', path=env['PATH']), 'PM2 process-tree handling requires ps (procps). Install it before deploying.')
     # Exempt only a verified owned process tree; never another app or a container.
     # Recheck immediately before launch; external administrators can still race.
     def preflight():
         current = check_process(config, folder, pm2, env) if folder.exists() else None
         require(current is not None or not any(p.get('name') == config['name'] for p in pm2_processes(pm2, env)), 'PM2 name is already used. Choose another process name.')
         check_port(config, current, env)
-    step(0, 'Check port and process name', preflight)
+    if start_pm2:
+        step(0, 'Check port and process name', preflight)
     clone_index = 1
     step(clone_index, 'Clone repository', lambda: clone(config, folder, owner_repo, env))
     workdir = project_folder(folder, config['workdir'])
-    existing = check_process(config, folder, pm2, env)
+    existing = check_process(config, folder, pm2, env) if start_pm2 else None
     def verify_environment():
         if config['envFile']:
             target = no_links(folder / config['envFile'], missing=True)
@@ -675,6 +684,10 @@ def deploy(config, folder, owner_repo, env):
     runenv = {**env, 'PORT': str(config['port'])}
     for index, user_command in enumerate(config['commands'], 3):
         step(index, user_command, lambda c=user_command: checked(['/bin/bash', '-c', c], env=runenv, cwd=workdir, seconds=900))
+    if config.get('stagingSource'):
+        verify_branch(config, folder, env)
+    if not start_pm2:
+        return
     index = len(config['commands']) + 3
     check_port(config, existing, env)
     current = check_process(config, folder, pm2, env)
@@ -712,6 +725,41 @@ def deploy(config, folder, owner_repo, env):
 
 def main(request):
     operation, config = request['operation'], request.get('app')
+    if operation == 'port':
+        _, env, _ = context(create_namespace=False)
+        occupied = reserved_ports(env)
+        port = config['port']
+        candidates = list(range(port + 1, 65536)) + list(range(3000, port))
+        emit(status='result', available=port not in occupied,
+             ports=[candidate for candidate in candidates if candidate not in occupied][:20])
+        return
+    if operation == 'verify':
+        domain = config['domain']
+        scheme = 'https' if config.get('port') == 443 else 'http'
+        client = (http.client.HTTPSConnection if scheme == 'https' else http.client.HTTPConnection)(domain, timeout=8)
+        try:
+            client.request('GET', '/', headers={'User-Agent': 'VPS Pilot staging check'})
+            status = client.getresponse().status
+            require(200 <= status < 300, f'{scheme.upper()} returned {status}. Check the route and upstream.')
+            emit(status='result', message=f'{scheme.upper()} {status} · Domain verified')
+        except (OSError, http.client.HTTPException):
+            raise Refused(f'{scheme.upper()} check failed. Check DNS, proxy configuration and TLS.') from None
+        finally:
+            client.close()
+        return
+    if operation == 'inspect':
+        _, env, _ = context(create_namespace=False)
+        folder = no_links(pathlib.Path(config['folder']))
+        git = ['git', '-c', 'core.fsmonitor=false']
+        root = no_links(pathlib.Path(checked([*git, 'rev-parse', '--show-toplevel'], env=env, cwd=folder).decode().strip()))
+        origin = checked([*git, 'config', '--local', '--get', 'remote.origin.url'], env=env, cwd=root).decode().strip()
+        repo(origin)
+        occupied = reserved_ports(env)
+        ports = [port for port in range(3000, 65536) if port not in occupied][:64]
+        emit(status='result', repository=origin, root=str(root),
+             workdir='' if folder == root else str(folder.relative_to(root)),
+             deployKey=not origin.startswith('https://'), ports=ports)
+        return
     home, env, namespace = context()
     lockfd = os.open(namespace / 'operation.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     private_file(namespace / 'operation.lock')
@@ -753,7 +801,8 @@ def main(request):
             emit(status='result', examples=examples(folder), packageManager=manager, suggestedCommands=[install] + ([manager + ' run build'] if isinstance(scripts, dict) and 'build' in scripts else []), suggestedLaunch=manager + ' run start' if isinstance(scripts, dict) and 'start' in scripts else None)
         elif operation == 'deploy':
             deploy(config, folder, owner_repo, env)
-            emit(status='result', message='PM2 process online and port listening. HTTP, DNS and TLS require separate checks.')
+            message = 'PM2 process online and port listening.' if config.get('startPm2', True) else 'Prepared without starting PM2.'
+            emit(status='result', message=message)
         else:
             raise Refused('Unsupported deployment operation.')
 

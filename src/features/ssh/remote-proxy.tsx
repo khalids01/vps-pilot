@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { Ellipsis, Plus, RefreshCw, Search } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -11,10 +12,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
 import { type ServerProfile, safeError } from "./api";
 import { useConfiguration } from "./configuration-context";
-import { nginxRoutes } from "./nginx-routes";
 import { ProxyConfigEditor } from "./proxy-config-editor";
+import { ProxyRouteList } from "./proxy-route-list";
 import { ProxyTextEditor as TextEditor } from "./proxy-text-editor";
 import type {
   ProxyInstance,
@@ -27,17 +29,27 @@ import { statusBadge } from "./structured-report";
 interface Plan {
   privileged?: boolean;
   id: string;
-  command: string;
+  savedPassword?: boolean;
   operation: string;
   path: string;
   instanceId: string;
 }
 
 export function RemoteProxy({
+  routeAppIds,
+  onStagingRouteResult,
+  onInventory,
   profile,
   connected,
   active: isActive = true,
 }: {
+  routeAppIds?: string[];
+  onInventory?: (instances: ProxyInstance[]) => void;
+  onStagingRouteResult?: (
+    appId: string,
+    manager: ProxyInstance["manager"] | undefined,
+    failure?: string,
+  ) => void;
   profile: ServerProfile;
   connected: boolean;
   active?: boolean;
@@ -52,6 +64,13 @@ export function RemoteProxy({
   const [active, setActive] = useState<ProxyInstance | null>(null);
   const [intent, setIntent] = useState<ProxyIntent | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
+  const [useSavedPassword, setUseSavedPassword] = useState(false);
+  const [passwordNeeded, setPasswordNeeded] = useState(false);
+  const [filter, setFilter] = useState("");
+  const [addingRoute, setAddingRoute] = useState(false);
+  const [editor, setEditor] = useState<{ path?: string; revision: number }>();
+  const editorSection = useRef<HTMLDivElement>(null);
+  const [reviewLabel, setReviewLabel] = useState("");
   const [password, setPassword] = useState("");
   const [ack, setAck] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -68,12 +87,16 @@ export function RemoteProxy({
     null,
   );
   const pending = useRef<string | null>(null);
+  const stagedRoute = useRef<string | undefined>(undefined);
   const clearReview = useCallback(() => {
     const id = pending.current;
     pending.current = null;
+    stagedRoute.current = undefined;
     setPlan(null);
     setIntent(null);
     setPassword("");
+    setUseSavedPassword(false);
+    setPasswordNeeded(false);
     setAck(false);
     if (id)
       void invoke("ssh_proxy_workspace_reject", { reviewId: id }).catch(
@@ -129,10 +152,65 @@ export function RemoteProxy({
       setBusy(false);
     }
   }, [isActive, clearReview]);
-  async function review(next: ProxyIntent, instance?: ProxyInstance) {
+  function applyResult(result: ProxyResult, operation: string, path: string) {
+    if (result.instances) {
+      setInstances(result.instances);
+      onInventory?.(result.instances);
+      setLocations(result.locations ?? []);
+      setDetected(true);
+      setWarnings(result.warnings ?? []);
+      setWorkspace(null);
+      setActive(null);
+      setBackup(null);
+      setLogs(null);
+    }
+    if (result.files && result.instance) {
+      setWorkspace(result);
+      setActive(result.instance);
+      setInstances((old) =>
+        old.map((item) =>
+          item.id === result.instance?.id ? result.instance : item,
+        ),
+      );
+    }
+    if (result.upstream)
+      setWorkspace((old) =>
+        old ? { ...old, upstream: result.upstream } : old,
+      );
+    if (result.logs !== undefined) setLogs(result.logs);
+    if (result.backupId && result.instance)
+      setBackup({
+        id: result.backupId,
+        instance: result.instance,
+        path: path,
+      });
+    if (operation === "restore") {
+      setWorkspace(null);
+      setBackup(null);
+    }
+    if (result.message) setMessage(result.message);
+    if (operation === "restart") {
+      setWorkspace(null);
+      setInstances([]);
+      setActive(null);
+      setMessage(
+        (result.message ?? "") +
+          " Refresh inventory to update the instance identity.",
+      );
+    }
+  }
+
+  async function review(
+    next: ProxyIntent,
+    instance?: ProxyInstance,
+    routeAppId?: string,
+    label = "",
+  ) {
     if (!connected || !connectionId || busy) return;
     const current = ++generation.current;
     clearReview();
+    setReviewLabel(label);
+    stagedRoute.current = routeAppId;
     setBusy(true);
     setError("");
     setMessage("");
@@ -146,6 +224,31 @@ export function RemoteProxy({
       connectionId,
     };
     try {
+      if (["open", "logs", "validate", "upstream"].includes(next.operation)) {
+        const readPlan = await invoke<Plan>("ssh_proxy_workspace_review", {
+          request: { ...request, accountOnly: true },
+        });
+        try {
+          const result = await invoke<ProxyResult>(
+            "ssh_proxy_workspace_execute",
+            {
+              reviewId: readPlan.id,
+              password: "",
+              acknowledgeTraefik: false,
+            },
+          );
+          if (current === generation.current)
+            applyResult(result, next.operation, readPlan.path);
+          return;
+        } catch (failure) {
+          if (current !== generation.current) return;
+          if (
+            profile.username === "root" ||
+            request.instanceId.startsWith("podman-user:")
+          )
+            throw failure;
+        }
+      }
       const result = await invoke<Plan>("ssh_proxy_workspace_review", {
         request,
       });
@@ -179,58 +282,49 @@ export function RemoteProxy({
         reviewId: approved.id,
         password: secret,
         acknowledgeTraefik: ack,
+        useSavedPassword,
       });
       if (current !== generation.current) return;
-      if (result.instances) {
-        setInstances(result.instances);
-        setLocations(result.locations ?? []);
-        setDetected(true);
-        setWarnings(result.warnings ?? []);
-        setWorkspace(null);
-        setActive(null);
-        setBackup(null);
-        setLogs(null);
-      }
-      if (result.files && result.instance) {
-        setWorkspace(result);
-        setActive(result.instance);
-        setInstances((old) =>
-          old.map((item) =>
-            item.id === result.instance?.id ? result.instance : item,
-          ),
+      applyResult(result, operation, approved.path);
+      if (operation === "save" && stagedRoute.current)
+        onStagingRouteResult?.(
+          stagedRoute.current,
+          result.instance?.manager ?? selected?.manager,
         );
-      }
-      if (result.upstream)
-        setWorkspace((old) =>
-          old ? { ...old, upstream: result.upstream } : old,
-        );
-      if (result.logs !== undefined) setLogs(result.logs);
-      if (result.backupId && result.instance)
-        setBackup({
-          id: result.backupId,
-          instance: result.instance,
-          path: approved.path,
-        });
-      if (operation === "restore") {
-        setWorkspace(null);
-        setBackup(null);
-      }
-      if (result.message) setMessage(result.message);
-      if (operation === "restart") {
-        setWorkspace(null);
-        setInstances([]);
-        setActive(null);
-        setMessage(
-          (result.message ?? "") +
-            " Refresh inventory to update the instance identity.",
-        );
-      }
     } catch (failure) {
-      if (current === generation.current) setError(safeError(failure));
+      if (current !== generation.current) return;
+      const detail = safeError(failure);
+      if (detail.startsWith("Sudo requires a valid password")) {
+        try {
+          const retry = await invoke<Plan>("ssh_proxy_workspace_review", {
+            request: intent,
+          });
+          if (current !== generation.current) {
+            void invoke("ssh_proxy_workspace_reject", { reviewId: retry.id });
+            return;
+          }
+          pending.current = retry.id;
+          setIntent(intent);
+          setPlan(retry);
+          setPasswordNeeded(true);
+          setUseSavedPassword(false);
+        } catch (reviewError) {
+          setError(safeError(reviewError));
+        }
+      } else {
+        setError(detail);
+        if (operation === "save" && stagedRoute.current)
+          onStagingRouteResult?.(
+            stagedRoute.current,
+            selected?.manager,
+            detail,
+          );
+      }
     } finally {
       if (current === generation.current) setBusy(false);
     }
   }
+  const stagingRoutes = routeAppIds !== undefined;
   const inventory = useCallback(
     async (path = "") => {
       if (!connected || !connectionId) return;
@@ -262,16 +356,63 @@ export function RemoteProxy({
         );
         if (current !== generation.current) return;
         setInstances(result.instances ?? []);
+        onInventory?.(result.instances ?? []);
         setLocations(result.locations ?? []);
         setWarnings(result.warnings ?? []);
         setDetected(true);
+        const first = result.instances?.find(
+          (item) =>
+            item.roots.length &&
+            ["active", "running"].includes(item.status) &&
+            (!stagingRoutes || item.manager !== "traefik"),
+        );
+        if (first) {
+          try {
+            const open = await invoke<Plan>("ssh_proxy_workspace_review", {
+              request: {
+                operation: "open",
+                accountOnly: true,
+                instanceId: first.id,
+                identity: first.identity,
+                profileId: profile.id,
+                profileRevision: profile.revision,
+                connectionId,
+              },
+            });
+            const config = await invoke<ProxyResult>(
+              "ssh_proxy_workspace_execute",
+              {
+                reviewId: open.id,
+                password: "",
+                acknowledgeTraefik: false,
+              },
+            );
+            if (
+              current === generation.current &&
+              config.files &&
+              config.instance
+            ) {
+              setWorkspace(config);
+              setActive(config.instance);
+            }
+          } catch {
+            // Opening protected configurations remains available through explicit approval.
+          }
+        }
       } catch (failure) {
         if (current === generation.current) setError(safeError(failure));
       } finally {
         if (current === generation.current) setBusy(false);
       }
     },
-    [connected, connectionId, profile.id, profile.revision],
+    [
+      connected,
+      connectionId,
+      profile.id,
+      profile.revision,
+      stagingRoutes,
+      onInventory,
+    ],
   );
   useEffect(() => {
     if (!isActive || !connected || !connectionId) return;
@@ -283,308 +424,299 @@ export function RemoteProxy({
     void inventory();
   }, [connected, connectionId, inventory, isActive]);
 
-  const routes =
-    workspace?.instance?.manager === "nginx"
-      ? nginxRoutes(workspace.files ?? [])
-      : [];
+  const editorRevision = workspace?.files ? editor?.revision : undefined;
+  useEffect(() => {
+    if (editorRevision !== undefined)
+      editorSection.current?.scrollIntoView({ block: "start" });
+  }, [editorRevision]);
+
+  async function checkCertificate(host: string) {
+    if (!connectionId) throw Error("Connect first.");
+    const plan = await invoke<Plan>("ssh_proxy_workspace_review", {
+      request: {
+        operation: "certificate",
+        host,
+        profileId: profile.id,
+        profileRevision: profile.revision,
+        connectionId,
+      },
+    });
+    const result = await invoke<ProxyResult>("ssh_proxy_workspace_execute", {
+      reviewId: plan.id,
+      password: "",
+      acknowledgeTraefik: false,
+    });
+    return result.message ?? "Certificate verified";
+  }
+
   const selected =
     instances.find((item) => item.id === intent?.instanceId) ?? active;
   const original =
     workspace?.files?.find((file) => file.path === intent?.path)?.content ?? "";
   return (
     <section aria-label="Proxy managers" className="min-w-0 space-y-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-xl font-semibold">Proxy</h1>
-        <Button disabled={!connected || busy} onClick={() => void inventory()}>
-          {busy ? "Working…" : error ? "Retry" : "Refresh"}
-        </Button>
-      </div>
-      <div className="space-y-2 border-b pb-4">
-        <label
-          htmlFor="proxy-location"
-          className="text-xs text-muted-foreground"
-        >
-          Proxy configuration location (optional)
-        </label>
-        <div className="flex gap-2">
+      <header className="flex flex-wrap items-center gap-2">
+        <h1 className="mr-auto text-xl font-semibold">Proxy</h1>
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
           <Input
-            id="proxy-location"
-            placeholder="/var/www/caddy or /path/to/Caddyfile"
-            value={location}
-            onChange={(event) => setLocation(event.target.value)}
-            disabled={busy}
+            aria-label="Filter proxy routes"
+            placeholder="Filter routes"
+            className="w-48 pl-8"
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
           />
-          <Button
-            variant="outline"
-            disabled={!connected || busy || !location.startsWith("/")}
-            onClick={() => void inventory(location)}
-          >
-            Find location
-          </Button>
         </div>
-        <p className="text-xs text-muted-foreground">
-          Checks web-port owners, startup paths and existing service/container
-          mounts. Discovery does not move files or change a running proxy.
-        </p>
-      </div>
-      {locations.length > 0 && (
-        <details
-          aria-label="Proxy location evidence"
-          className="space-y-3 border-b pb-4"
+        <Button
+          variant="outline"
+          size="icon"
+          aria-label="Refresh proxies"
+          disabled={!connected || busy}
+          onClick={() => void inventory()}
         >
-          <summary className="cursor-pointer text-xs text-muted-foreground">
-            Discovery details · listeners and configuration paths
-          </summary>
-          {locations.map((item) => (
-            <div
-              key={`${item.pid}-${item.config}-${item.evidence}`}
-              className="space-y-1 text-xs"
-            >
-              <p className="font-medium">
-                {item.manager ?? "Port owner / selected location"}
-                {item.pid ? ` · PID ${item.pid}` : ""}
-                {item.ports.length ? ` · ports ${item.ports.join(", ")}` : ""}
-              </p>
-              {item.config && (
-                <p className="break-all font-mono text-muted-foreground">
-                  {item.config}
-                </p>
-              )}
-              <p className="text-muted-foreground">
-                {item.evidence}. {item.message}
-              </p>
-              {item.instances?.map((id) => {
-                const match = instances.find((instance) => instance.id === id);
-                return match ? (
-                  <Button
-                    key={id}
-                    size="sm"
-                    variant="outline"
-                    disabled={busy}
-                    onClick={() => void review({ operation: "open" }, match)}
-                  >
-                    View {match.name}
-                  </Button>
-                ) : null;
-              })}
-            </div>
-          ))}
-        </details>
-      )}
+          <RefreshCw />
+        </Button>
+        <Button
+          disabled={
+            busy ||
+            !connected ||
+            !workspace?.instance?.editable ||
+            workspace.instance.labelRoutes ||
+            workspace.instance.manager === "traefik"
+          }
+          onClick={() => setAddingRoute(true)}
+        >
+          <Plus /> Add route
+        </Button>
+      </header>
       {error && (
-        <p
-          role="alert"
-          className="whitespace-pre-wrap break-all text-sm text-destructive"
-        >
+        <p role="alert" className="text-sm text-destructive">
           {error}
         </p>
       )}
       {message && (
-        <p role="status" className="text-sm">
+        <p role="status" className="text-sm text-muted-foreground">
           {message}
         </p>
       )}
-      {warnings.length > 0 && connected && (
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={busy}
-          onClick={() =>
-            void review({ operation: "inventory", path: location })
-          }
-        >
-          Read inventory with sudo
-        </Button>
-      )}
-      {warnings.map((warning) => (
-        <p key={warning} className="text-xs text-muted-foreground">
-          {warning}
-        </p>
-      ))}
-      {instances.length === 0 && !busy && (
-        <p className="text-sm text-muted-foreground">
-          {detected
-            ? "No proxy instances detected."
-            : connected
-              ? "Proxy inventory is unavailable."
-              : "Connect to load proxy instances."}
-        </p>
-      )}
-      <p className="text-xs text-muted-foreground">
-        Open Domains & configs on a proxy to read its domain mappings and
-        configuration files. Administrator reads require approval.
-      </p>
-      <div className="grid gap-3 lg:grid-cols-2">
-        {instances.map((instance) => (
-          <article
-            key={instance.id}
-            aria-label={`${instance.manager} ${instance.name}`}
-            className="min-w-0 space-y-3 rounded-xl border bg-card p-4"
-          >
-            <div className="flex flex-wrap justify-between gap-2">
-              <h2 className="font-semibold">
-                {instance.manager === "nginx"
-                  ? "Nginx"
-                  : instance.manager === "traefik"
-                    ? "Traefik"
-                    : "Caddy"}{" "}
-                <span className="text-xs font-normal text-muted-foreground">
-                  {instance.kind === "docker"
-                    ? "Docker"
-                    : instance.kind === "podman"
-                      ? instance.rootless
-                        ? "Podman · account"
-                        : "Podman · root"
-                      : "systemd"}
-                </span>
-              </h2>
-              {statusBadge(instance.status)}
-            </div>
-            <p className="break-all text-sm">{instance.name}</p>
-            {instance.roots.map((root) => (
-              <p
-                key={`${root.host}-${root.container}`}
-                className="break-all font-mono text-xs text-muted-foreground"
+      <div className="divide-y rounded-lg border">
+        {instances
+          .filter(
+            (instance) => !stagingRoutes || instance.manager !== "traefik",
+          )
+          .map((instance) => {
+            const evidence = locations.filter((item) =>
+              item.instances?.includes(instance.id),
+            );
+            const ports = [
+              ...new Set(evidence.flatMap((item) => item.ports)),
+            ].sort((a, b) => a - b);
+            const current = workspace?.instance?.id === instance.id;
+            return (
+              <div
+                key={instance.id}
+                className={`flex items-center gap-3 px-3 py-2 ${current ? "bg-muted/30" : ""}`}
               >
-                {root.host}
-                {instance.kind !== "system" ? ` → ${root.container}` : ""}
-              </p>
-            ))}
-            {instance.composeProject && (
-              <p className="text-xs text-muted-foreground">
-                Compose · {instance.composeProject} / {instance.composeService}
-              </p>
-            )}
-            {instance.labelRoutes && (
-              <p className="text-xs text-muted-foreground">
-                Container-label routes belong to their application’s Compose
-                configuration; this editor manages mounted file configuration.
-              </p>
-            )}
-            {instance.message && (
-              <p className="text-xs text-muted-foreground">
-                {instance.message}
-              </p>
-            )}
-            <div className="flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={busy || !connected || !instance.roots.length}
-                onClick={() => review({ operation: "open" }, instance)}
-              >
-                Domains & configs
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={busy || !connected || !instance.actions}
-                onClick={() => review({ operation: "validate" }, instance)}
-              >
-                Validate
-              </Button>
-              {instance.manager !== "traefik" && (
                 <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy || !connected || !instance.actions}
-                  onClick={() => review({ operation: "reload" }, instance)}
+                  variant="ghost"
+                  className="min-w-0 justify-start font-medium"
+                  disabled={busy || !connected || !instance.roots.length}
+                  onClick={() => {
+                    setEditor(undefined);
+                    void review({ operation: "open" }, instance);
+                  }}
                 >
-                  Reload
+                  {instance.manager === "nginx"
+                    ? "Nginx"
+                    : instance.manager === "caddy"
+                      ? "Caddy"
+                      : "Traefik"}
                 </Button>
-              )}
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={busy || !connected || !instance.actions}
-                onClick={() => review({ operation: "restart" }, instance)}
-              >
-                Restart
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={busy || !connected}
-                onClick={() => review({ operation: "logs" }, instance)}
-              >
-                Logs
-              </Button>
-            </div>
-          </article>
-        ))}
-      </div>
-      {workspace?.instance?.manager === "nginx" && (
-        <section
-          aria-label="Nginx domain mappings"
-          className="space-y-3 rounded-xl border bg-card p-4"
-        >
-          <h2 className="font-semibold">Domains → ports and sites</h2>
-          <p className="text-xs text-muted-foreground">
-            Configuration snapshot for {workspace.instance.name}. Includes,
-            variables and named upstreams may need inspection in Configurations
-            below. These mappings do not verify live traffic or upstream health.
+                <span className="truncate text-xs text-muted-foreground">
+                  {instance.name}
+                </span>
+                {statusBadge(instance.status)}
+                {!!ports.length && (
+                  <span className="text-xs text-muted-foreground">
+                    {ports.join(", ")}
+                  </span>
+                )}
+                <div className="ml-auto">
+                  <Menu>
+                    <MenuTrigger
+                      render={
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          disabled={busy || !connected}
+                          aria-label={`Actions for ${instance.name}`}
+                        />
+                      }
+                    >
+                      <Ellipsis />
+                    </MenuTrigger>
+                    <MenuContent>
+                      <MenuItem
+                        disabled={!instance.roots.length}
+                        onClick={() => {
+                          setEditor({ revision: Date.now() });
+                          void review({ operation: "open" }, instance);
+                        }}
+                      >
+                        Open configuration
+                      </MenuItem>
+                      <MenuItem
+                        disabled={
+                          !instance.actions || instance.manager === "traefik"
+                        }
+                        onClick={() =>
+                          void review({ operation: "validate" }, instance)
+                        }
+                      >
+                        Validate
+                      </MenuItem>
+                      <MenuItem
+                        disabled={
+                          !instance.actions || instance.manager === "traefik"
+                        }
+                        onClick={() =>
+                          void review({ operation: "reload" }, instance)
+                        }
+                      >
+                        Reload
+                      </MenuItem>
+                      <MenuItem
+                        disabled={!instance.actions}
+                        onClick={() =>
+                          void review({ operation: "restart" }, instance)
+                        }
+                      >
+                        Restart
+                      </MenuItem>
+                      <MenuItem
+                        onClick={() =>
+                          void review({ operation: "logs" }, instance)
+                        }
+                      >
+                        Logs
+                      </MenuItem>
+                    </MenuContent>
+                  </Menu>
+                </div>
+              </div>
+            );
+          })}
+        {!instances.length && (
+          <p className="p-3 text-sm text-muted-foreground">
+            {!connected
+              ? "Connect to load proxies."
+              : busy
+                ? "Loading proxies…"
+                : detected
+                  ? "No proxy instances detected."
+                  : "Proxy inventory unavailable."}
           </p>
-          {routes.length ? (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr>
-                    {[
-                      "Domain",
-                      "Listen",
-                      "Path",
-                      "Destination / site",
-                      "Config file",
-                    ].map((title) => (
-                      <th key={title} className="border-b p-2">
-                        {title}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {routes.map((route) => (
-                    <tr key={JSON.stringify(route)}>
-                      {[
-                        route.domains,
-                        route.listen,
-                        route.location,
-                        route.destination,
-                        route.file,
-                      ].map((value) => (
-                        <td
-                          key={value}
-                          className="border-b p-2 align-top break-all"
-                        >
-                          {value}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              No complete Nginx server blocks could be read. Inspect the
-              configuration files and included sources below.
-            </p>
-          )}
-        </section>
-      )}
+        )}
+      </div>
       {workspace?.files && workspace.instance && workspace.treeRevision && (
-        <ProxyConfigEditor
-          profileId={profile.id}
-          upstream={workspace.upstream}
+        <ProxyRouteList
           key={workspace.instance.id}
           instance={workspace.instance}
           files={workspace.files}
-          treeRevision={workspace.treeRevision}
+          filter={filter}
           busy={busy || !connected}
-          onIntent={(next) => review(next, workspace.instance)}
-          onClose={() => setWorkspace(null)}
+          adding={addingRoute}
+          onAddClose={() => setAddingRoute(false)}
+          onEdit={(path) => setEditor({ path, revision: Date.now() })}
+          onReview={(next, label) =>
+            void review(
+              { ...next, treeRevision: workspace.treeRevision },
+              workspace.instance,
+              undefined,
+              label,
+            )
+          }
+          onCheckCertificate={checkCertificate}
         />
       )}
+      <details className="text-sm text-muted-foreground">
+        <summary className="cursor-pointer py-2">Discovery and access</summary>
+        <div className="space-y-3 rounded-lg border p-3">
+          <div className="flex gap-2">
+            <Input
+              aria-label="Configuration location"
+              placeholder="/etc/nginx/nginx.conf"
+              value={location}
+              onChange={(event) => setLocation(event.target.value)}
+            />
+            <Button
+              variant="outline"
+              disabled={busy || !connected || !location.startsWith("/")}
+              onClick={() => void inventory(location)}
+            >
+              Find location
+            </Button>
+            <Button
+              variant="outline"
+              disabled={busy || !connected}
+              onClick={() =>
+                void review({ operation: "inventory", path: location })
+              }
+            >
+              Inspect with sudo
+            </Button>
+          </div>
+          {warnings.map((warning) => (
+            <p key={warning} className="text-xs">
+              {warning}
+            </p>
+          ))}
+          {instances.map((instance) => (
+            <p key={instance.id} className="break-all text-xs">
+              {instance.name} · {instance.config}
+              {instance.message && ` · ${instance.message}`}
+            </p>
+          ))}
+          {[
+            ...new Set(
+              locations.map((item) =>
+                [item.manager, item.config, item.evidence, item.message]
+                  .filter(Boolean)
+                  .join(" · "),
+              ),
+            ),
+          ].map((detail) => (
+            <p key={detail} className="break-all text-xs">
+              {detail}
+            </p>
+          ))}
+        </div>
+      </details>
+      {(editor || stagingRoutes) &&
+        workspace?.files &&
+        workspace.instance &&
+        workspace.treeRevision && (
+          <div ref={editorSection}>
+            <ProxyConfigEditor
+              routeAppIds={routeAppIds}
+              profileId={profile.id}
+              upstream={workspace.upstream}
+              key={`${workspace.instance.id}-${editor?.revision ?? ""}`}
+              initialPath={editor?.path}
+              instance={workspace.instance}
+              files={workspace.files}
+              treeRevision={workspace.treeRevision}
+              busy={busy || !connected}
+              onIntent={(next, appId) =>
+                review(next, workspace.instance, appId)
+              }
+              onClose={() => {
+                setEditor(undefined);
+                if (stagingRoutes) setWorkspace(null);
+              }}
+            />
+          </div>
+        )}
       {backup && (
         <Button
           variant="outline"
@@ -628,7 +760,7 @@ export function RemoteProxy({
           <DialogHeader>
             <DialogTitle>
               {intent?.operation === "save"
-                ? "Review configuration changes"
+                ? reviewLabel || "Review configuration changes"
                 : `Approve proxy ${intent?.operation ?? "operation"}`}
             </DialogTitle>
             <DialogDescription>
@@ -672,23 +804,35 @@ export function RemoteProxy({
               I understand the Traefik validation and restart limits
             </label>
           )}
-          <details>
-            <summary className="cursor-pointer text-xs">
-              {plan?.privileged === false
-                ? "Account command"
-                : "Administrator command"}
-            </summary>
-            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all text-xs">
-              {plan?.command}
-            </pre>
-          </details>
-          {plan?.privileged !== false && (
+          {(intent?.operation === "reload" ||
+            intent?.operation === "restore") && (
+            <p className="text-sm text-muted-foreground">
+              Applying this change reloads the live proxy.
+            </p>
+          )}
+          {plan?.savedPassword && (
+            <label
+              htmlFor={`proxy-use-password-${profile.id}`}
+              className="flex items-center gap-2 text-sm"
+            >
+              <Checkbox
+                id={`proxy-use-password-${profile.id}`}
+                checked={useSavedPassword}
+                onCheckedChange={(value) => {
+                  setUseSavedPassword(!!value);
+                  setPassword("");
+                }}
+              />
+              Use {profile.username}’s saved password
+            </label>
+          )}
+          {passwordNeeded && !useSavedPassword && (
             <Input
               aria-label="Proxy sudo password"
               type="password"
               autoComplete="off"
               value={password}
-              placeholder="Sudo password, if required"
+              placeholder="Sudo password required"
               onChange={(event) => setPassword(event.target.value)}
             />
           )}
@@ -699,6 +843,7 @@ export function RemoteProxy({
             <Button
               disabled={
                 busy ||
+                (passwordNeeded && !useSavedPassword && !password) ||
                 (intent?.operation === "save" &&
                   selected?.manager === "traefik" &&
                   !ack)
@@ -706,7 +851,9 @@ export function RemoteProxy({
               onClick={() => void execute()}
             >
               {intent?.operation === "save"
-                ? "Save & apply"
+                ? reviewLabel.startsWith("Delete ")
+                  ? "Delete route & apply"
+                  : "Save & apply"
                 : intent?.operation === "restore"
                   ? "Restore file"
                   : "Approve"}

@@ -1,8 +1,6 @@
-# VPS Pilot 0.2.29
+# VPS Pilot 0.2.30
 
-- Add Application: check installed tools, review exact changes, and install or uninstall with confirmation as root or with sudo.
-- Support Neovim, LazyVim, developer runtimes and utilities. Verify downloaded releases and preserve configuration when removing managed tools.
-- Show compact PM2 Git indicators with useful details on hover.
-- Improve Files grid spacing, icons, names and selection styling.
-- Show Nginx domain destinations and site mappings.
-- Fix terminal sidebar overlap and allow terminal height resizing.
+- Prepare staging deployments for one or more PM2 services with separate checkouts, port checks, and optional PM2 startup.
+- Search environment variables, see unsaved changes, and review copied settings before deploying to staging.
+- Browse proxy routes, open sites in your browser, and check SSL certificates.
+- Add, edit, and delete supported routes through a reviewed configuration change. Use the saved SSH password when sudo requires it.

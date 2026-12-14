@@ -21,6 +21,7 @@ import { Pm2Deployments } from "./pm2-deployments";
 import { type GitStatus, Pm2GitStatus } from "./pm2-git-status";
 import { ProjectCommandRunner, ProjectMenu } from "./pm2-project-actions";
 import { usePm2Runs } from "./pm2-run-panel";
+import { Pm2Staging } from "./pm2-staging";
 import { ProjectEnv } from "./project-env";
 
 import type { TerminalOpenRequest } from "./streams";
@@ -52,6 +53,7 @@ export function RemotePm2({
 }) {
   const { connectionId } = useConfiguration();
   const folderId = useId();
+  const [staging, setStaging] = useState<Process[]>([]);
   const [newAppOpen, setNewAppOpen] = useState(false);
   const closeNewApp = useCallback(() => setNewAppOpen(false), []);
   const runs = usePm2Runs(profile, connectionId);
@@ -73,7 +75,8 @@ export function RemotePm2({
   } | null>(null);
   useEffect(() => {
     if (!active) setEnvProject(null);
-  }, [active]);
+    if (!active || !connected) setStaging([]);
+  }, [active, connected]);
   const [rows, setRows] = useState<Process[]>([]);
   const [gitStatuses, setGitStatuses] = useState<Record<number, GitStatus>>({});
   const [gitLoading, setGitLoading] = useState(false);
@@ -409,6 +412,19 @@ export function RemotePm2({
             <MenuContent>
               <MenuItem
                 onClick={() =>
+                  setStaging([
+                    ...new Map(
+                      rows
+                        .filter((p) => checked.includes(p.id))
+                        .map((p) => [JSON.stringify([p.name, p.folder]), p]),
+                    ).values(),
+                  ])
+                }
+              >
+                Prepare staging
+              </MenuItem>
+              <MenuItem
+                onClick={() =>
                   setCommandRequest({
                     projects: rows.filter((p) => checked.includes(p.id)),
                     commands: ["git pull --ff-only", "bun i"],
@@ -674,6 +690,17 @@ export function RemotePm2({
             </DialogContent>
           </Dialog>
         </>
+      )}
+      {active && connected && connectionId && staging.length > 0 && (
+        <Pm2Staging
+          key={connectionId}
+          profile={profile}
+          connectionId={connectionId}
+          processes={rows}
+          selected={staging}
+          onClose={() => setStaging([])}
+          onDeployed={() => refresh(true)}
+        />
       )}
       <NewAppDeployments
         profile={profile}

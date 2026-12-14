@@ -46,6 +46,8 @@ export function ProjectEnv({
   ready?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
+  const searchInput = useRef<HTMLInputElement>(null);
+  const [search, setSearch] = useState("");
   const [filename, setFilename] = useState(initialFilename);
   const [file, setFile] = useState<RemoteText | null>(null);
   const [base, setBase] = useState<EnvDocument | null>(() =>
@@ -74,6 +76,9 @@ export function ProjectEnv({
     !!base &&
     JSON.stringify(entries.map((e) => [e.key, e.value])) !==
       JSON.stringify(base.entries.map((e) => [e.key, e.value]));
+  const visibleEntries = entries.filter((entry) =>
+    entry.key.toLowerCase().includes(search.trim().toLowerCase()),
+  );
   const draftEntries = useRef(entries);
   draftEntries.current = entries;
   const hasEdits = dirty || !!paste.trim() || !!imported;
@@ -258,7 +263,20 @@ export function ProjectEnv({
   }
   const Footer = embedded ? "div" : DialogFooter;
   const content = (
-    <>
+    <section
+      className="grid gap-4"
+      aria-label="Environment editor"
+      onKeyDown={(event) => {
+        if (
+          (event.ctrlKey || event.metaKey) &&
+          event.key.toLowerCase() === "f"
+        ) {
+          event.preventDefault();
+          searchInput.current?.focus();
+          searchInput.current?.select();
+        }
+      }}
+    >
       {!embedded && (
         <>
           <DialogHeader>
@@ -298,7 +316,7 @@ export function ProjectEnv({
       {(file || embedded) && (
         <>
           <div className="space-y-2">
-            {entries.map((e) => (
+            {visibleEntries.map((e) => (
               <div
                 className="flex gap-2 sm:grid sm:grid-cols-[minmax(12rem,1fr)_minmax(0,2fr)_auto_auto]"
                 key={e.id}
@@ -369,7 +387,8 @@ export function ProjectEnv({
             <Button
               variant="outline"
               disabled={busy || !!review || entries.length >= 1000}
-              onClick={() =>
+              onClick={() => {
+                setSearch("");
                 setEntries((old) => [
                   ...old,
                   {
@@ -380,8 +399,8 @@ export function ProjectEnv({
                     start: 0,
                     end: 0,
                   },
-                ])
-              }
+                ]);
+              }}
             >
               Add variable
             </Button>
@@ -580,7 +599,26 @@ export function ProjectEnv({
           {busy ? "Working…" : "Review changes"}
         </Button>
       </Footer>
-    </>
+      {(file || embedded) && (
+        <div className="sticky bottom-0 flex items-center gap-3 border-t bg-background py-2">
+          <Input
+            ref={searchInput}
+            aria-label="Find environment variables"
+            placeholder="Find variables by name"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+          <span className="shrink-0 text-xs text-muted-foreground">
+            {visibleEntries.length} / {entries.length}
+          </span>
+          {hasEdits && (
+            <span role="status" className="shrink-0 text-xs text-amber-500">
+              Unsaved changes
+            </span>
+          )}
+        </div>
+      )}
+    </section>
   );
   if (embedded)
     return (

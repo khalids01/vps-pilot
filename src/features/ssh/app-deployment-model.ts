@@ -14,6 +14,8 @@ export interface NewApp {
   envFile: string;
   commands: string[];
   launch: string;
+  startPm2?: boolean;
+  stagingSource?: string;
   port: number;
   domain: string;
 }
@@ -29,6 +31,12 @@ export interface DeploymentEvent {
   code?: number;
 }
 export interface AppReceipt {
+  repository?: string;
+  root?: string;
+  workdir?: string;
+  deployKey?: boolean;
+  ports?: number[];
+  available?: boolean;
   publicKey?: string;
   examples?: string[];
   message?: string;
@@ -121,7 +129,7 @@ export function batchIssue(apps: NewApp[]) {
     if (issue) return `${app.name || "App"}: ${issue}`;
     if (
       names.has(app.name) ||
-      ports.has(app.port) ||
+      (app.startPm2 !== false && ports.has(app.port)) ||
       [...folders].some(
         (folder) =>
           app.folder.replace(/\/$/, "") === folder ||
@@ -132,7 +140,7 @@ export function batchIssue(apps: NewApp[]) {
     )
       return "Selected workflows must have distinct PM2 names, ports, destination folders and domains.";
     names.add(app.name);
-    ports.add(app.port);
+    if (app.startPm2 !== false) ports.add(app.port);
     folders.add(app.folder.replace(/\/$/, ""));
     if (app.domain) domains.add(app.domain.toLowerCase());
   }
@@ -142,7 +150,14 @@ export async function appOperation(
   profile: ServerProfile,
   connectionId: string,
   app: NewApp,
-  operation: "key" | "test" | "prepare" | "deploy",
+  operation:
+    | "key"
+    | "test"
+    | "prepare"
+    | "deploy"
+    | "inspect"
+    | "port"
+    | "verify",
   onEvent?: (event: DeploymentEvent) => void,
 ): Promise<AppReceipt> {
   const reviewId = await invoke<string>("ssh_app_review", {

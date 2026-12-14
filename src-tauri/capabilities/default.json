@@ -6,6 +6,10 @@
     "main"
   ],
   "permissions": [
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [{ "url": "http://*" }, { "url": "https://*" }]
+    },
     "core:default",
     "dialog:allow-open",
     "ssh-connection",

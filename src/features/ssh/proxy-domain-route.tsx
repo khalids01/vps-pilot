@@ -14,6 +14,7 @@ import { appDomainDraft } from "./proxy-domain-model";
 import type { ProxyFile, ProxyInstance } from "./proxy-workspace-types";
 
 export function ProxyDomainRoute({
+  routeAppIds,
   profileId,
   instance,
   files,
@@ -22,18 +23,24 @@ export function ProxyDomainRoute({
   onTest,
   upstream,
 }: {
+  routeAppIds?: string[];
   profileId: string;
   upstream?: { host: string; port: number; status: number };
   onTest: (host: string, port: number) => void;
   instance: ProxyInstance;
   files: ProxyFile[];
   busy: boolean;
-  onDraft: (draft: { path: string; content: string }) => void;
+  onDraft: (draft: { path: string; content: string; appId: string }) => void;
 }) {
   const workflows = useAppWorkflows();
   const apps = (
     JSON.parse(workflows.data ?? '{"apps":[]}') as AppDocument
-  ).apps.filter((app) => app.profileId === profileId && app.domain);
+  ).apps.filter(
+    (app) =>
+      app.profileId === profileId &&
+      app.domain &&
+      (!routeAppIds || routeAppIds.includes(app.id)),
+  );
   const [open, setOpen] = useState(false);
   const [appId, setAppId] = useState("");
   const [path, setPath] = useState("");
@@ -189,7 +196,10 @@ export function ProxyDomainRoute({
               onClick={() => {
                 if (!app) return;
                 try {
-                  onDraft(appDomainDraft(instance, app, path, host, files));
+                  onDraft({
+                    ...appDomainDraft(instance, app, path, host, files),
+                    appId: app.id,
+                  });
                   setOpen(false);
                 } catch (error) {
                   setError(

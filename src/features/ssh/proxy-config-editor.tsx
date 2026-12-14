@@ -18,6 +18,8 @@ import type {
 } from "./proxy-workspace-types";
 
 export function ProxyConfigEditor({
+  initialPath,
+  routeAppIds,
   profileId,
   upstream,
   instance,
@@ -27,15 +29,20 @@ export function ProxyConfigEditor({
   onIntent,
   onClose,
 }: {
+  initialPath?: string;
+  routeAppIds?: string[];
   profileId?: string;
   upstream?: { host: string; port: number; status: number };
   instance: ProxyInstance;
   files: ProxyFile[];
   treeRevision: string;
   busy: boolean;
-  onIntent: (intent: ProxyIntent) => void;
+  onIntent: (intent: ProxyIntent, routeAppId?: string) => void;
   onClose: () => void;
 }) {
+  const [routeDrafts, setRouteDrafts] = useState<
+    Record<string, { appId: string; content: string }>
+  >({});
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [draftRevisions, setDraftRevisions] = useState<Record<string, string>>(
     {},
@@ -59,8 +66,9 @@ export function ProxyConfigEditor({
   }, [files]);
   const [added, setAdded] = useState<ProxyFile[]>([]);
   const [selected, setSelected] = useState(
-    files.find((f) => f.path.endsWith(instance.config.split("/").pop() ?? ""))
-      ?.path ??
+    initialPath ??
+      files.find((f) => f.path.endsWith(instance.config.split("/").pop() ?? ""))
+        ?.path ??
       files[0]?.path ??
       "",
   );
@@ -125,6 +133,7 @@ export function ProxyConfigEditor({
       </div>
       {profileId && (
         <ProxyDomainRoute
+          routeAppIds={routeAppIds}
           profileId={profileId}
           upstream={upstream}
           onTest={(host, port) =>
@@ -136,7 +145,9 @@ export function ProxyConfigEditor({
             content: drafts[file.path] ?? file.content,
           }))}
           busy={busy}
-          onDraft={({ path, content }) => {
+          onDraft={({ path, content, appId }) => {
+            if (routeAppIds)
+              setRouteDrafts((old) => ({ ...old, [path]: { appId, content } }));
             const existing = all.find((file) => file.path === path);
             if (!existing)
               setAdded((old) => [
@@ -276,14 +287,20 @@ export function ProxyConfigEditor({
                         drafts[current.path] === current.content)
                     }
                     onClick={() =>
-                      onIntent({
-                        operation: "save",
-                        path: current.path,
-                        content: drafts[current.path] ?? current.content,
-                        revision:
-                          draftRevisions[current.path] ?? current.revision,
-                        treeRevision,
-                      })
+                      onIntent(
+                        {
+                          operation: "save",
+                          path: current.path,
+                          content: drafts[current.path] ?? current.content,
+                          revision:
+                            draftRevisions[current.path] ?? current.revision,
+                          treeRevision,
+                        },
+                        routeDrafts[current.path]?.content ===
+                          drafts[current.path]
+                          ? routeDrafts[current.path]?.appId
+                          : undefined,
+                      )
                     }
                   >
                     Review & apply

@@ -18,6 +18,10 @@ pub struct App {
     env_file: String,
     commands: Vec<String>,
     launch: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start_pm2: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    staging_source: Option<String>,
     pub(super) port: u16,
     pub(super) domain: String,
 }
@@ -97,6 +101,10 @@ impl App {
             || self.launch.trim().is_empty()
             || self.launch.len() > 1024
             || self.launch.chars().any(char::is_control)
+            || self
+                .staging_source
+                .as_ref()
+                .is_some_and(|source| source.len() > 2048 || source.chars().any(char::is_control))
             || self.port < 1024
             || !valid_domain(&self.domain)
         {
@@ -175,6 +183,9 @@ pub enum Operation {
     Key,
     Test,
     Prepare,
+    Inspect,
+    Port,
+    Verify,
     Deploy,
 }
 #[derive(Default)]
@@ -204,6 +215,20 @@ pub async fn ssh_app_review(
 ) -> Result<String, String> {
     match request.operation {
         Operation::Key | Operation::Test => request.app.validate_repository()?,
+        Operation::Port if request.app.port >= 1024 => {}
+        Operation::Verify
+            if !request.app.domain.is_empty() && valid_domain(&request.app.domain) => {}
+        Operation::Port | Operation::Verify => return Err("Choose a valid port or domain.".into()),
+        Operation::Inspect => {
+            let folder = &request.app.folder;
+            if !folder.starts_with('/')
+                || folder.len() > 1024
+                || folder.split('/').any(|part| part == "..")
+                || folder.chars().any(char::is_control)
+            {
+                return Err("Choose an absolute project directory.".into());
+            }
+        }
         _ => request.app.validate()?,
     }
     identity(&service, &request).await?;
@@ -277,7 +302,10 @@ pub async fn ssh_app_apply(
         .map_err(|_| "Cannot open deployment channel.")?
     };
     let payload = serde_json::to_vec(&request).map_err(|_| "Invalid deployment request.")?;
-    let access_only = matches!(request.operation, Operation::Key | Operation::Test);
+    let access_only = matches!(
+        request.operation,
+        Operation::Key | Operation::Test | Operation::Inspect | Operation::Port | Operation::Verify
+    );
     let budget = Duration::from_secs(if access_only { 120 } else { 1800 });
     let result = timeout(budget, async {
         channel

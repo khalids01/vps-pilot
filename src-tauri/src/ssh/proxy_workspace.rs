@@ -29,6 +29,8 @@ pub struct Request {
     #[serde(default)]
     acknowledge_traefik: bool,
     #[serde(default)]
+    account_only: bool,
+    #[serde(default)]
     host: String,
     #[serde(default)]
     port: u16,
@@ -38,6 +40,7 @@ pub struct Request {
 pub enum Operation {
     Inventory,
     Upstream,
+    Certificate,
     Inspect,
     Open,
     Logs,
@@ -49,6 +52,14 @@ pub enum Operation {
 }
 impl Request {
     fn validate(&self) -> Result<(), String> {
+        if self.account_only
+            && !matches!(
+                self.operation,
+                Operation::Open | Operation::Logs | Operation::Validate | Operation::Upstream
+            )
+        {
+            return Err("Account-only access is for proxy reads and checks.".into());
+        }
         if self.profile_id.len() > 64
             || self.profile_revision.len() > 128
             || self.connection_id.len() > 128
@@ -64,7 +75,10 @@ impl Request {
         {
             return Err("Proxy request exceeds its limits.".into());
         }
-        if !matches!(self.operation, Operation::Inventory | Operation::Inspect) {
+        if !matches!(
+            self.operation,
+            Operation::Inventory | Operation::Inspect | Operation::Certificate
+        ) {
             let valid_id = ["system:caddy", "system:nginx", "system:traefik"]
                 .contains(&self.instance_id.as_str())
                 || self
@@ -79,6 +93,11 @@ impl Request {
             {
                 return Err("Detect and select an exact proxy instance first.".into());
             }
+        }
+        if self.operation == Operation::Certificate
+            && (self.host.is_empty() || !super::app_deploy::valid_domain(&self.host))
+        {
+            return Err("Choose a valid certificate hostname.".into());
         }
         if self.operation == Operation::Upstream {
             let ip = self.host.trim_start_matches('[').trim_end_matches(']');
@@ -235,8 +254,20 @@ pub async fn ssh_proxy_workspace_review(
     }
     let id = Uuid::new_v4().to_string();
     let operation = serde_json::to_value(request.operation).unwrap();
-    let plan = serde_json::json!({"id":id,"operation":operation,"instanceId":request.instance_id,"path":request.path,"privileged":request.operation != Operation::Inspect && !request.instance_id.starts_with("podman-user:"),
-        "command":if request.operation == Operation::Inspect { "Read systemd, Docker and account Podman proxy inventory".into() } else if request.instance_id.starts_with("podman-user:") { "Run the fixed proxy worker as the connected account against its local rootless Podman engine (private stdin)".into() } else { format!("sudo -S -p '[VPS Pilot proxy sudo] ' -- /usr/bin/python3 -I -S -u -c {}",super::docker::quoted(&(include_str!("proxy_workspace.py").to_string()+include_str!("proxy_discovery.py")+include_str!("proxy_podman.py")+"\n"+include_str!("proxy_privileged.py")))) },"expiresInSeconds":120});
+    let profile = service.profile(&request.profile_id)?;
+    let privileged = !matches!(
+        request.operation,
+        Operation::Inspect | Operation::Certificate
+    ) && !request.account_only
+        && !request.instance_id.starts_with("podman-user:")
+        && profile.username != "root";
+    let saved_password =
+        privileged && crate::security::password(&profile).is_ok_and(|value| !value.is_empty());
+    let plan = serde_json::json!({
+        "id": id, "operation": operation, "instanceId": request.instance_id,
+        "path": request.path, "privileged": privileged, "savedPassword": saved_password,
+        "expiresInSeconds": 120
+    });
     // Keep the secret-bearing serialized payload zeroized; don't duplicate it in source metadata.
     let mut source = request;
     source.content.zeroize();
@@ -269,11 +300,8 @@ pub async fn ssh_proxy_workspace_execute(
     review_id: String,
     password: String,
     acknowledge_traefik: bool,
+    use_saved_password: Option<bool>,
 ) -> Result<serde_json::Value, String> {
-    let password = Zeroizing::new(password);
-    if password.len() > 4096 || password.contains(['\r', '\n', '\0']) {
-        return Err("Invalid sudo password.".into());
-    }
     let review = state
         .reviews
         .lock()
@@ -284,6 +312,15 @@ pub async fn ssh_proxy_workspace_execute(
         return Err("Proxy approval expired. Review again.".into());
     }
     identity(&service, &review.source).await?;
+    let password = if use_saved_password.unwrap_or(false) {
+        let profile = service.profile(&review.source.profile_id)?;
+        crate::security::password(&profile)?
+    } else {
+        Zeroizing::new(password)
+    };
+    if password.len() > 4096 || password.contains(['\r', '\n', '\0']) {
+        return Err("Invalid sudo password.".into());
+    }
     {
         let mut busy = state.busy.lock().map_err(|_| "Proxy state unavailable.")?;
         if busy.len() >= 4 || !busy.insert(review.source.profile_id.clone()) {
