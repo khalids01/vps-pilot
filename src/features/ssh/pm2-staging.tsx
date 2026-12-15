@@ -30,7 +30,7 @@ import {
 } from "./app-deployment-model";
 import { parseEnv, serializeEnv } from "./env-model";
 import { EnvTextEditor } from "./env-text-editor";
-import { type FileReview, filesApi, type RemoteText } from "./files-api";
+import { environmentFiles, filesApi } from "./files-api";
 import { type App, SortableCommand } from "./pm2-deployments";
 import type { ProxyInstance } from "./proxy-workspace-types";
 import { RemoteProxy } from "./remote-proxy";
@@ -54,6 +54,8 @@ type Draft = {
   domainCheck?: { message: string; ok: boolean };
   env?: string;
   suggestedEnv?: string;
+  sourceEnvMissing?: boolean;
+  savedEnvPath?: string;
   changes?: string[];
   status?: string;
 };
@@ -118,8 +120,7 @@ export function Pm2Staging({
     profileRevision: profile.revision,
     connectionId,
   };
-  const readEnv = (path: string) =>
-    invoke<RemoteText>("ssh_project_env_read", { ...source, path });
+  const readEnv = (path: string) => environmentFiles.read(source, path);
 
   const proxyManagers = proxyInstances.filter(
     ({ manager }) => manager === "nginx" || manager === "caddy",
@@ -441,6 +442,7 @@ export function Pm2Staging({
             ...row,
             env: suggestedEnv,
             suggestedEnv,
+            sourceEnvMissing: file.revision === "missing",
             changes,
             dependencies: entries
               .filter(
@@ -490,22 +492,25 @@ export function Pm2Staging({
           ),
         );
         let status = app.startPm2 === false ? "Prepared" : "App running";
+        let savedEnvPath: string | undefined;
         try {
           await appOperation(profile, connectionId, app, "prepare");
           if (app.envFile) {
             const path = `${app.folder}/${app.envFile}`;
             const current = await readEnv(path);
             if (current.revision === "missing" || current.content !== env) {
-              const fileReview = await invoke<FileReview>(
-                "ssh_project_env_review",
-                {
-                  ...source,
-                  path: current.path,
-                  revision: current.revision,
-                  content: env ?? "",
-                },
+              const fileReview = await environmentFiles.review(
+                source,
+                current,
+                env ?? "",
               );
-              await filesApi.commit(profile.id, fileReview.token);
+              const receipt = await filesApi.commit(
+                profile.id,
+                fileReview.token,
+              );
+              savedEnvPath = receipt.path;
+            } else {
+              savedEnvPath = current.path;
             }
           }
           await appOperation(profile, connectionId, app, "deploy");
@@ -513,7 +518,9 @@ export function Pm2Staging({
           status = safeError(cause);
         }
         setDrafts((rows) =>
-          rows.map((row) => (row.app.id === app.id ? { ...row, status } : row)),
+          rows.map((row) =>
+            row.app.id === app.id ? { ...row, status, savedEnvPath } : row,
+          ),
         );
       }
       setFinished(true);
@@ -560,6 +567,8 @@ export function Pm2Staging({
             sourceEnv,
             env,
             suggestedEnv,
+            sourceEnvMissing,
+            savedEnvPath,
             changes,
             dependencies,
             status,
@@ -885,8 +894,22 @@ export function Pm2Staging({
                       )}
                     </div>
                   )}
+                  {finished && savedEnvPath && (
+                    <p className="break-all text-xs text-muted-foreground">
+                      {env
+                        ? "Environment file saved on VPS"
+                        : "Empty environment file saved on VPS"}{" "}
+                      · {savedEnvPath}
+                    </p>
+                  )}
                   {!finished && (
                     <>
+                      {sourceEnvMissing && (
+                        <p className="text-xs text-amber-500">
+                          Source environment file is missing. Add any values
+                          staging needs before deploying.
+                        </p>
+                      )}
                       <p className="break-all text-xs text-muted-foreground">
                         Environment source {sourceEnv}. Deployment writes this
                         draft to the staging environment file. Review database,

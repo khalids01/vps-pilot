@@ -40,7 +40,11 @@ test.beforeEach(async ({ page }) => {
           }
         }
         if (cmd === "ssh_files_list") return {path:args.path === "." ? "/home/deployer" : args.path,parent:"/",entries:[{name:args.path === "/var" ? "www" : "apps",path:args.path === "/var" ? "/var/www" : (args.path === "." ? "/home/deployer/apps" : args.path+"/apps"),kind:"directory",protected:false}],truncated:false};
-        if (cmd === "ssh_project_env_read" || cmd === "ssh_file_read") return { path: args.path, content: args.path.endsWith(".example") ? "TOKEN=fixture-env-value\n" : w.__envValue ?? "", revision: w.__envValue ? "saved" : "missing", size: 0, permissions: 33152 };
+        if (cmd === "ssh_project_env_read" || cmd === "ssh_file_read") {
+          const content = args.path.endsWith(".example") ? "TOKEN=fixture-env-value\n" :
+            w.__envFiles ? w.__envFiles[args.path] : w.__envValue;
+          return { path: args.path, content: content ?? "", revision: content === undefined ? "missing" : "saved", size: content?.length ?? 0, permissions: 33152 };
+        }
         if (cmd === "ssh_project_env_review") { w.__envDraft = args.content; w.__envPath = args.path; return { token: "env-token", path: args.path, bytes: args.content.length, backupPath: null }; }
         if (cmd === "ssh_file_commit") { w.__envValue = w.__envDraft; return { path: w.__envPath, revision: "saved", backupPath: null }; }
         if (cmd === "ssh_proxy_workspace_review") { const token = crypto.randomUUID(); reviews.set(token, args.request); return { id: token, privileged: !args.request.instanceId?.startsWith("podman-user:"), command: "fixed proxy worker", operation: args.request.operation, path: args.request.path ?? "" }; }
@@ -80,7 +84,8 @@ test("new app key, clone, example env and workflow save use the existing modal s
   await expect(dialog.getByLabel("Deployment command 1", { exact: true })).toHaveValue("bun install --frozen-lockfile");
   await page.screenshot({ path: "/tmp/vps-pilot-deploy-setup.png" });
   const env = dialog.getByRole("region", { name: "Environment values" });
-  await expect(env.getByLabel("Variable name")).toHaveValue("TOKEN");
+  await env.getByRole("button", { name: "Show values", exact: true }).click();
+  await expect(env.getByLabel("Environment file", { exact: true })).toHaveValue("TOKEN=fixture-env-value\n");
   await env.getByRole("button", { name: "Review changes" }).click();
   await env.getByRole("button", { name: "Confirm save" }).click();
   await expect(env.getByText("Environment saved.", { exact: true })).toBeVisible();
@@ -208,6 +213,37 @@ test("failed PM2 startup shows its diagnostic and refreshes process state", asyn
   await expect.poll(() => page.evaluate(() => (window as any).__pm2Reads)).toBeGreaterThan(before);
 });
 
+
+test("editing a staged workflow loads its configured env file without preparing Git again", async ({ page }) => {
+  const path = "/home/deployer/stage-web/apps/api/.env.staging";
+  await page.addInitScript(({ id, path }) => {
+    (window as any).__envFiles = { [path]: "TOKEN=staging-fixture-value\n", "/home/deployer/stage-web/.env": "" };
+    localStorage.setItem("fixture-apps", JSON.stringify({ version: 1, apps: [{
+      id: crypto.randomUUID(), profileId: id, name: "stage-web",
+      repository: "git@github-work:example/web.git", branch: "stage",
+      folder: "/home/deployer/stage-web", workdir: "apps/api",
+      deployKey: false, envFile: "apps/api/.env.staging", commands: [],
+      launch: "bun run start", port: 3100, domain: "",
+      stagingSource: JSON.stringify(["web", "/home/deployer/web/apps/api"]),
+    }] }));
+  }, { id: profileId, path });
+  await page.goto("/");
+  await page.getByRole("button", { name: "PM2", exact: true }).click();
+  await page.getByRole("row").filter({ hasText: "stage-web" }).getByRole("button", { name: "Edit", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit deployment" });
+  await dialog.getByRole("button", { name: "2. Setup", exact: true }).click();
+  const env = dialog.getByRole("region", { name: "Environment values" });
+  await expect(env.getByText(`Loaded from VPS · ${path}`)).toBeVisible();
+  const editor = env.getByLabel("Environment file", { exact: true });
+  await expect(editor).not.toHaveValue(/staging-fixture-value/);
+  await env.getByRole("button", { name: "Show values", exact: true }).click();
+  await expect(editor).toHaveValue("TOKEN=staging-fixture-value\n");
+  expect(await page.evaluate(() => (window as any).__deployCalls)).toEqual([]);
+  await dialog.getByLabel("Environment file inside repo", { exact: true }).fill(".env");
+  await expect(env.getByText("File is empty on VPS · /home/deployer/stage-web/.env")).toBeVisible();
+  await dialog.getByLabel("Environment file inside repo", { exact: true }).fill(".env.missing");
+  await expect(env.getByText("File not found on VPS · /home/deployer/stage-web/.env.missing")).toBeVisible();
+});
 
 test("workflow setup accepts actual environment values before cloning and saves them remotely", async ({ page }) => {
   await page.goto("/");

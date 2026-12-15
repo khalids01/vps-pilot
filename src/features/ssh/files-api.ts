@@ -39,6 +39,24 @@ export interface FileReceipt {
   backupPath: string | null;
   revision: string;
 }
+type EnvironmentSource = {
+  profileId: string;
+  profileRevision: string;
+  connectionId: string | null | undefined;
+};
+
+export const environmentFiles = {
+  read: (source: EnvironmentSource, path: string) =>
+    invoke<RemoteText>("ssh_project_env_read", { ...source, path }),
+  review: (source: EnvironmentSource, file: RemoteText, content: string) =>
+    invoke<FileReview>("ssh_project_env_review", {
+      ...source,
+      path: file.path,
+      revision: file.revision,
+      content,
+    }),
+};
+
 export const filesApi = {
   list: (profileId: string, path: string) =>
     invoke<RemoteDirectory>("ssh_files_list", { profileId, path }),

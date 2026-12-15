@@ -82,6 +82,7 @@ export function AppDeploymentForm({
     initial.commands.map(() => crypto.randomUUID()),
   );
   const [stage, setStage] = useState(0);
+  const [setupVisited, setSetupVisited] = useState(false);
   const [publicKey, setPublicKey] = useState("");
   const [verified, setVerified] = useState(false);
   const [packageManager, setPackageManager] = useState(
@@ -285,10 +286,17 @@ export function AppDeploymentForm({
       );
       return;
     }
+    if (next === 1) setSetupVisited(true);
     setStage(next);
   }
   const repository = githubRepository(app.repository);
   const envFile = app.envFile || ".env";
+  const savedDestination = !!initial.name && app.folder === initial.folder;
+  const savedRepository =
+    savedDestination &&
+    app.repository === initial.repository &&
+    app.branch === initial.branch &&
+    app.deployKey === initial.deployKey;
   return (
     <Dialog
       open
@@ -573,7 +581,7 @@ export function AppDeploymentForm({
           <div className="flex flex-wrap items-center gap-3">
             <Button
               variant="outline"
-              disabled={busy || !verified}
+              disabled={busy || (!verified && !savedRepository)}
               onClick={() => operation("prepare")}
             >
               {prepared
@@ -581,7 +589,11 @@ export function AppDeploymentForm({
                 : "Clone / prepare repository"}
             </Button>
             <span className="text-xs text-muted-foreground">
-              {prepared ? "Repository ready" : "Test repository access first"}
+              {prepared
+                ? "Repository ready"
+                : !savedRepository && !verified
+                  ? "Test repository access first"
+                  : ""}
             </span>
           </div>
           {field(
@@ -596,6 +608,7 @@ export function AppDeploymentForm({
             </div>
             {examples.length > 0 && (
               <Select
+                disabled={envDirty}
                 value={example}
                 onValueChange={(value) => {
                   setExample(value ?? "");
@@ -627,6 +640,7 @@ export function AppDeploymentForm({
               ".env or apps/api/.env",
             )}
             <ProjectEnv
+              key={app.folder}
               profile={profile}
               connectionId={connectionId}
               name={app.name}
@@ -637,7 +651,7 @@ export function AppDeploymentForm({
               initialFilename={envFile.split("/").pop()}
               templatePath={example ? `${app.folder}/${example}` : undefined}
               embedded
-              ready={prepared}
+              ready={prepared || (setupVisited && savedDestination)}
               allowRestart={false}
               onDirtyChange={setEnvDirty}
               onClose={onClose}

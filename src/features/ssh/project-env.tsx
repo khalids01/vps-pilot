@@ -1,4 +1,3 @@
-import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -19,7 +18,12 @@ import {
   serializeEnv,
 } from "./env-model";
 import { EnvTextEditor } from "./env-text-editor";
-import { type FileReview, filesApi, type RemoteText } from "./files-api";
+import {
+  environmentFiles,
+  type FileReview,
+  filesApi,
+  type RemoteText,
+} from "./files-api";
 export function ProjectEnv({
   profile,
   connectionId,
@@ -119,10 +123,10 @@ export function ProjectEnv({
     setBusy(true);
     setError("");
     try {
-      const result = await invoke<RemoteText>("ssh_project_env_read", {
-        ...source,
-        path: `${folder.replace(/\/$/, "")}/${target}`,
-      });
+      const result = await environmentFiles.read(
+        source,
+        `${folder.replace(/\/$/, "")}/${target}`,
+      );
       if (!alive.current || generation !== loadId.current) return;
       setFile(result);
       setBase(result.content);
@@ -232,12 +236,7 @@ export function ProjectEnv({
     setError("");
     try {
       const content = text;
-      const result = await invoke<FileReview>("ssh_project_env_review", {
-        ...source,
-        path: file.path,
-        revision: file.revision,
-        content,
-      });
+      const result = await environmentFiles.review(source, file, content);
       if (!alive.current) {
         void filesApi.reject(profile.id, result.token);
         return;
@@ -325,10 +324,34 @@ export function ProjectEnv({
           {error}
         </p>
       )}
-      {(file || embedded) && (
+      {file && (
+        <p className="break-all text-xs text-muted-foreground">
+          {file.revision === "missing"
+            ? "File not found on VPS"
+            : file.content
+              ? "Loaded from VPS"
+              : "File is empty on VPS"}{" "}
+          · {file.path}
+        </p>
+      )}
+      {!file && busy && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Reading environment from VPS…
+        </p>
+      )}
+      {ready && !file && !busy && error && embedded && (
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => void load(initialFilename)}
+        >
+          Retry reading environment
+        </Button>
+      )}
+      {(file || (embedded && (!ready || dirty))) && (
         <>
           <EnvTextEditor
-            key={`${profile.id}-${connectionId}-${folder}-${filename}`}
+            key={`${profile.id}-${connectionId}-${folder}-${embedded ? initialFilename : filename}`}
             label="Environment file"
             value={text}
             dirty={hasEdits}

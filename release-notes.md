@@ -1,5 +1,5 @@
-# VPS Pilot 0.3.2
+# VPS Pilot 0.3.3
 
-- Use the same multiline environment editor in staging and PM2 Manage env.
-- Mask values by default and add a Show / Hide toggle.
-- Keep Find and Replace below the editor, with match navigation, Replace All, and Ctrl+F or Cmd+F.
+- Load the configured environment file when opening Setup for a saved deployment.
+- Show whether the VPS environment file loaded, is empty, or is missing.
+- Show the saved environment file path after staging deployment.
