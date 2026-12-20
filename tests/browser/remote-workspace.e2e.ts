@@ -25,6 +25,8 @@ test.beforeEach(async ({ page }) => {
     if (localStorage.getItem("__fixture_root_profile")) profiles.push({ id: "44444444-4444-4444-8444-444444444444", revision: "r", name: "Root Fixture", host: "alpha.invalid", username: "root", port: 22 });
     if (!localStorage.getItem("vps-pilot:sample-workspace:v1")) localStorage.setItem("vps-pilot:sample-workspace:v1", JSON.stringify({ version: 1, openServerIds: [`remote:${first}`, `remote:${second}`], activeServerId: `remote:${first}`, servers: {} }));
     const calls: { cmd: string; profileId?: string; intervalSeconds?: number }[] = [];
+    const forwards = new Map<string, any>(JSON.parse(localStorage.getItem("__fixture_forwards") ?? "[]").map((entry: any) => [entry.id, { ...entry, active: false }]));
+    const saveForwards = () => localStorage.setItem("__fixture_forwards", JSON.stringify(Array.from(forwards.values())));
     const streams = new Map<string, { output: { onmessage: (value: unknown) => void }; sequence: number; timer?: ReturnType<typeof setInterval>; pending?: boolean }>();
     const remoteFiles=new Map(profiles.flatMap(profile=>[
       [`${profile.id}:/home/tester/app.yaml`,{content:"port: 3000\r\n",revision:"1"}],
@@ -707,6 +709,21 @@ test.beforeEach(async ({ page }) => {
           if(cmd==="ssh_file_download")return true;
           if (cmd === "plugin:dialog|open") return "/home/tester/.ssh/vps_fixture";
           if (cmd === "ssh_profiles") return profiles;
+          if (cmd === "ssh_forward_list") return Array.from(forwards.values());
+          if (cmd === "ssh_forward_start") {
+            const existing = Array.from(forwards.values()).find((forward) => forward.profileId === args.profileId && forward.fromHost === args.fromHost && forward.fromPort === args.fromPort && forward.toPort === args.toPort);
+            const forward = { id: existing?.id ?? crypto.randomUUID(), profileId: args.profileId, fromHost: args.fromHost, fromPort: args.fromPort, toPort: args.toPort, active: true };
+            forwards.set(forward.id, forward);
+            saveForwards();
+            return forward;
+          }
+          if (cmd === "ssh_forward_stop" || cmd === "ssh_forward_resume") {
+            const forward = forwards.get(args.id);
+            if (forward) forwards.set(args.id, { ...forward, active: cmd === "ssh_forward_resume" });
+            saveForwards();
+            return;
+          }
+          if (cmd === "ssh_forward_delete") { forwards.delete(args.id); saveForwards(); return; }
           if (cmd === "ssh_save_profile") {
             const input=args.input;
             const existing=profiles.find(profile=>profile.id===input.id);
@@ -5485,4 +5502,126 @@ test("Application prerequisites have a separate confirmation and do not reuse th
   await prerequisites.getByLabel("Sudo password",{exact:true}).fill("fixture-prerequisite-password");await prerequisites.getByRole("button",{name:"Install",exact:true}).click();
   const download=page.getByRole("dialog",{name:"Install Neovim?",exact:true});await expect(download).toBeVisible();await expect(download.getByLabel("Sudo password",{exact:true})).toHaveValue("");
   expect(await page.evaluate(()=>(window as any).__applicationApplyCount)).toBe(1);await download.getByRole("button",{name:"Cancel",exact:true}).click();await expect(neovim).toContainText("Not installed");
+});
+
+test("port forwarding supports both directions and persists saved tunnels across navigation", async ({ page }, testInfo) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Fleet home", exact: true }).click();
+  await page.getByRole("button", { name: "Port Forwarding", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Port Forwarding" })).toBeVisible();
+  const from = page.getByRole("combobox", { name: "From", exact: true });
+  const to = page.getByRole("combobox", { name: "To", exact: true });
+  const start = page.getByRole("button", { name: "Start Forwarding" });
+  await expect(start).toBeDisabled();
+  const portInput = page.getByRole("spinbutton", { name: "From Port", exact: true });
+  const fromBox = await from.boundingBox();
+  const portBox = await portInput.boundingBox();
+  expect(fromBox?.height).toBe(portBox?.height);
+  expect(fromBox?.width).toBe(portBox?.width);
+  await from.click();
+  await expect(page.getByRole("option", { name: "Fixture Alpha", exact: true })).toBeVisible();
+  await expect(from).toHaveAttribute("data-slot", "select-trigger");
+  await expect(portInput).toHaveAttribute("data-slot", "input");
+  await expect(start).toHaveAttribute("data-slot", "button");
+  const popup = page.locator('[data-slot="select-content"]');
+  await expect(popup).toHaveCSS("opacity", "1");
+  const popupBox = await popup.boundingBox();
+  expect(popupBox!.y).toBeGreaterThanOrEqual(fromBox!.y + fromBox!.height);
+  await page.getByRole("option", { name: "Fixture Alpha", exact: true }).click();
+  await page.getByLabel("From Port", { exact: true }).fill("3000");
+  await page.getByLabel("To Port", { exact: true }).fill("65536");
+  await expect(start).toBeDisabled();
+  await page.getByLabel("To Port", { exact: true }).fill("8080");
+  await start.click();
+  await expect(page.getByText("Fixture Alpha:3000", { exact: true })).toBeVisible();
+  await expect(page.getByText("Host:8080", { exact: true })).toBeVisible();
+  await to.click();
+  await page.getByRole("option", { name: "Fixture Beta", exact: true }).click();
+  await expect(from).toContainText("Host");
+  await page.getByLabel("From Port", { exact: true }).fill("4000");
+  await page.getByLabel("To Port", { exact: true }).fill("9000");
+  await start.click();
+  await expect(page.getByText("Host:4000", { exact: true })).toBeVisible();
+  await expect(page.getByText("Fixture Beta:9000", { exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("forwarding-active.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const forwardingPage = page.getByRole("main", { name: "Port Forwarding", exact: true });
+  await expect(forwardingPage).toBeVisible();
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await forwardingPage.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const source = await from.boundingBox();
+    const destination = await to.boundingBox();
+    expect(source?.width).toBe(destination?.width);
+    expect(destination!.y).toBeGreaterThan(source!.y);
+    await page.getByRole("button", { name: "Stop", exact: true }).last().scrollIntoViewIfNeeded();
+  }
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await page.getByRole("button", { name: "Fleet home", exact: true }).click();
+  await page.getByRole("button", { name: "Port Forwarding", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(2);
+  const saved = page.getByRole("listitem").filter({ hasText: "Fixture Alpha:3000" });
+  await saved.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(saved.getByText("Stopped", { exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("forwarding-stopped.png") });
+  await saved.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(saved.getByText("Active", { exact: true })).toBeVisible();
+  await saved.getByRole("button", { name: "Delete forward" }).click();
+  const confirmation = page.getByRole("dialog", { name: "Delete port forward?" });
+  await expect(confirmation).toBeVisible();
+  await expect(confirmation).toHaveCSS("opacity", "1");
+  await page.screenshot({ path: testInfo.outputPath("forwarding-delete.png") });
+  await confirmation.getByRole("button", { name: "Cancel" }).click();
+  await expect(saved).toBeVisible();
+  await saved.getByRole("button", { name: "Stop" }).click();
+  await expect(saved.getByText("Stopped", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(saved.getByRole("button", { name: "Start" })).toBeVisible();
+  await saved.getByRole("button", { name: "Delete forward" }).click();
+  await confirmation.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(saved).toHaveCount(0);
+  await expect(page.getByText("Fixture Beta:9000", { exact: true })).toBeVisible();
+});
+
+test("port forwarding is reachable from a VPS and double Space opens global search", async ({ page }) => {
+  const nav = page.getByRole("navigation", { name: "Fixture Alpha tools" });
+  const palette = page.getByRole("dialog", { name: "Go to…", exact: true });
+  await expect(nav.getByRole("button", { name: "Port Forwarding", exact: true })).toBeVisible();
+  await nav.getByRole("button", { name: "Port Forwarding", exact: true }).click();
+  await expect(page.getByRole("main", { name: "Port Forwarding" })).toBeVisible();
+  await expect(nav.getByRole("button", { name: "Port Forwarding", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(nav.getByRole("button", { name: "Docker", exact: true })).toBeVisible();
+  const firewall = nav.getByRole("button", { name: "UFW Firewall", exact: true });
+  await firewall.click();
+  await expect(firewall).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("main", { name: "Port Forwarding" })).toHaveCount(0);
+  await page.keyboard.press("Space");
+  await expect(palette).toHaveCount(0);
+  await page.keyboard.press("Space");
+  await expect(palette.getByRole("combobox", { name: "Search servers and tools" })).toBeFocused();
+  await palette.getByRole("combobox").fill("port forwarding");
+  await expect(palette.getByRole("option", { name: /Port Forwarding/ })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("main", { name: "Port Forwarding" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Fleet home", exact: true }).click();
+  const search = page.getByRole("textbox", { name: "Search fleet" });
+  await search.focus();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Space");
+  await expect(search).toHaveValue("  ");
+  await expect(palette).toHaveCount(0);
+
+  await page.getByRole("tab", { name: /Fixture Alpha/ }).click();
+  await nav.getByRole("button", { name: "Terminal", exact: true }).click();
+  await page.getByRole("button", { name: "New shell", exact: true }).click();
+  await expect(page.getByText(/Connected · normal shell/)).toBeVisible();
+  await page.locator(".xterm-helper-textarea").first().focus();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Space");
+  await expect(palette).toHaveCount(0);
+  await page.keyboard.press("Control+k");
+  await expect(palette).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(palette).toHaveCount(0);
 });

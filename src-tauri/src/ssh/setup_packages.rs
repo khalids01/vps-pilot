@@ -58,7 +58,7 @@ struct Observation {
 struct Candidate {
     profile: Profile,
     host_key: HostKey,
-    handle: client::Handle<Client>,
+    handle: super::forwarding::VerifiedConnection,
     key_id: String,
     key_digest: [u8; 32],
     deadline: Instant,
@@ -204,7 +204,7 @@ async fn call(
     plan: Option<&Value>,
     progress: Option<&Channel<Value>>,
     security: Option<&SecurityCredentials>,
-    candidate: &mut Option<client::Handle<Client>>,
+    candidate: &mut Option<super::forwarding::VerifiedConnection>,
 ) -> Result<Value, String> {
     let profile = identity(service, source).await?;
     if password.len() > 4096 || password.contains(['\r', '\n', '\0']) {
@@ -310,7 +310,7 @@ async fn verify_access(
     source: &Source,
     port: u16,
     credentials: &SecurityCredentials,
-) -> Result<client::Handle<Client>, String> {
+) -> Result<super::forwarding::VerifiedConnection, String> {
     let profile = identity(service, source).await?;
     let expected = service
         .store()?
@@ -320,9 +320,11 @@ async fn verify_access(
         .cloned()
         .ok_or("Trust this server before migrating access.")?;
     let observed = Arc::new(AsyncMutex::new(None));
+    let remote_forwards = super::forwarding::RemoteForwards::default();
     let handler = Client {
         expected: Some(expected),
         observed,
+        remote_forwards: remote_forwards.clone(),
     };
     let mut handle = timeout(
         NETWORK_TIMEOUT,
@@ -397,7 +399,10 @@ async fn verify_access(
     let _ = channel.close().await;
     result.map_err(str::to_string)?;
     identity(service, source).await?;
-    Ok(handle)
+    Ok(super::forwarding::VerifiedConnection {
+        handle,
+        remote_forwards,
+    })
 }
 
 #[cfg(not(unix))]
@@ -406,7 +411,7 @@ async fn verify_access(
     _source: &Source,
     _port: u16,
     _credentials: &SecurityCredentials,
-) -> Result<client::Handle<Client>, String> {
+) -> Result<super::forwarding::VerifiedConnection, String> {
     Err("SSH migration requires protected local-key support on this desktop platform.".into())
 }
 
@@ -470,8 +475,11 @@ pub async fn ssh_setup_security_save(
         Instant::now() + Duration::from_secs(300),
     );
     runtime
+        .remote_forwards
+        .insert(profile.id.clone(), candidate.handle.remote_forwards);
+    runtime
         .connections
-        .insert(profile.id.clone(), candidate.handle);
+        .insert(profile.id.clone(), Arc::new(candidate.handle.handle));
     Ok(serde_json::json!({"profile":profile,"connectionId":id}))
 }
 

@@ -44,6 +44,7 @@ export function CommandPalette({
   activeId,
   onOpen,
   onHome,
+  onPortForwarding,
   onSettings,
   onAdd,
   onClose,
@@ -52,6 +53,7 @@ export function CommandPalette({
   activeId: string | null;
   onOpen: (profile: ServerProfile, tool?: ToolId) => void;
   onHome: () => void;
+  onPortForwarding: () => void;
   onSettings: () => void;
   onAdd: () => void;
   onClose: () => void;
@@ -68,6 +70,12 @@ export function CommandPalette({
       label: "Fleet home",
       detail: "All saved servers",
       run: onHome,
+    },
+    {
+      id: "forwarding",
+      label: "Port Forwarding",
+      detail: "SSH tunnels between Host and VPS",
+      run: onPortForwarding,
     },
     {
       id: "settings",
@@ -185,7 +193,7 @@ export function CommandPalette({
             )}
           </Combobox.List>
           <p className="border-t pt-3 text-[11px] text-muted-foreground">
-            ↑ ↓ Navigate · Enter Open · Esc Close · Ctrl/Cmd + K
+            ↑ ↓ Navigate · Enter Open · Esc Close · Double Space · Ctrl/Cmd + K
           </p>
         </DialogContent>
       </Dialog>

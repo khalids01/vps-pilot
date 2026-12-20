@@ -14,6 +14,7 @@ export function ServerTab({
   index,
   environment,
   onClose,
+  onActivate,
   onConnectionAction,
   connectionError,
 }: {
@@ -24,6 +25,7 @@ export function ServerTab({
   index: number;
   environment: Environment;
   onClose: () => void;
+  onActivate?: () => void;
   onConnectionAction?: () => void;
   connectionError?: boolean;
 }) {
@@ -42,6 +44,7 @@ export function ServerTab({
       <TabsTrigger
         id={`tab-${server.id}`}
         value={server.id}
+        onClick={onActivate}
         aria-label={
           server.detail ? `${server.name} · ${server.detail}` : server.name
         }

@@ -18,7 +18,7 @@ export interface ServerPreferences {
 }
 export interface WorkspacePreferences {
   version: 1;
-  page?: "fleet" | "server";
+  page?: "fleet" | "server" | "forwarding";
   openServerIds: string[];
   activeServerId: string | null;
   sidebarCollapsed: boolean;
@@ -78,7 +78,12 @@ export function sanitizePreferences(
   )
     return null;
   const result = defaultPreferences();
-  result.page = value.page === "fleet" ? "fleet" : "server";
+  result.page =
+    value.page === "forwarding"
+      ? "forwarding"
+      : value.page === "fleet"
+        ? "fleet"
+        : "server";
   if (typeof value.sidebarCollapsed === "boolean")
     result.sidebarCollapsed = value.sidebarCollapsed;
   result.openServerIds = [

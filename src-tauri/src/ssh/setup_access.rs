@@ -50,7 +50,7 @@ pub(crate) struct SourceSnapshot {
 struct Inner {
     proofs: HashMap<String, Proof>,
     admin_proofs: HashMap<String, AdminProof>,
-    admin_handles: HashMap<String, super::client::Handle<super::Client>>,
+    admin_handles: HashMap<String, super::forwarding::VerifiedConnection>,
     reviews: HashMap<String, Review>,
     attempts: HashMap<String, Instant>,
     failures: HashMap<String, Vec<Instant>>,
@@ -258,7 +258,7 @@ impl State {
     fn insert_admin_handle(
         &self,
         proof_id: &str,
-        handle: super::client::Handle<super::Client>,
+        handle: super::forwarding::VerifiedConnection,
     ) -> Result<(), String> {
         let mut inner = self
             .inner
@@ -582,7 +582,7 @@ pub struct SetupAdminPromotionResult {
 
 struct AdminCandidate {
     proof: AdminProof,
-    handle: super::client::Handle<super::Client>,
+    handle: super::forwarding::VerifiedConnection,
 }
 
 pub struct VerifyRequest {
@@ -762,6 +762,7 @@ impl SshService {
         let handler = Client {
             expected: Some(expected.clone()),
             observed: observed.clone(),
+            remote_forwards: Default::default(),
         };
         let connecting = timeout(
             NETWORK_TIMEOUT,

@@ -1,4 +1,4 @@
-import { Settings, Tag } from "lucide-react";
+import { Network, Settings, Tag } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   SidebarMenu,
@@ -11,16 +11,31 @@ import { useAppVersion } from "./update-store";
 
 export function SidebarFooter({
   onSettings,
+  onPortForwarding,
   settingsOpen = false,
+  forwardingOpen = false,
 }: {
   onSettings: () => void;
+  onPortForwarding?: () => void;
   settingsOpen?: boolean;
+  forwardingOpen?: boolean;
 }) {
   const sidebar = useSidebarOptional();
 
   if (!sidebar) {
     return (
       <div className="shrink-0">
+        {onPortForwarding && (
+          <Button
+            variant="ghost"
+            onClick={onPortForwarding}
+            aria-current={forwardingOpen ? "page" : undefined}
+            className={`h-10 w-full justify-start gap-3 px-3 ${forwardingOpen ? "bg-sidebar-accent text-primary" : "text-muted-foreground"}`}
+          >
+            <Network className="size-4" aria-hidden="true" />
+            Port Forwarding
+          </Button>
+        )}
         <Button
           variant="ghost"
           aria-current={settingsOpen ? "page" : undefined}
@@ -36,6 +51,23 @@ export function SidebarFooter({
 
   return (
     <SidebarMenu>
+      {onPortForwarding && (
+        <SidebarMenuItem>
+          <SidebarMenuButton
+            aria-label="Port Forwarding"
+            isActive={forwardingOpen}
+            aria-current={forwardingOpen ? "page" : undefined}
+            tooltip="Port Forwarding"
+            onClick={onPortForwarding}
+            className={`h-10 gap-3 px-3 data-active:text-primary! ${forwardingOpen ? "" : "text-muted-foreground"}`}
+          >
+            <Network className="size-4" aria-hidden="true" />
+            <span className="truncate transition-opacity duration-200 group-data-[collapsible=icon]:opacity-0">
+              Port Forwarding
+            </span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      )}
       <SidebarMenuItem>
         <SidebarMenuButton
           isActive={settingsOpen}

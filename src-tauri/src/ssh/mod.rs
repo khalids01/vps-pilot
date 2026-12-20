@@ -10,6 +10,7 @@ pub mod connections;
 pub mod discovery;
 pub mod docker;
 pub mod files;
+pub mod forwarding;
 pub mod monitor;
 pub mod pm2;
 pub mod proxy;
@@ -47,9 +48,23 @@ const NETWORK_TIMEOUT: Duration = Duration::from_secs(15);
 struct Client {
     expected: Option<HostKey>,
     observed: Arc<AsyncMutex<Option<HostKey>>>,
+    remote_forwards: forwarding::RemoteForwards,
 }
 impl client::Handler for Client {
     type Error = russh::Error;
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        address: &str,
+        port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        self.remote_forwards.accept(channel, address, port, reply);
+        Ok(())
+    }
     async fn check_server_key(
         &mut self,
         key: &PublicKeyOrCertificate,
@@ -81,7 +96,11 @@ struct Job {
 struct Runtime {
     jobs: HashMap<String, Job>,
     challenges: HashMap<String, Challenge>,
-    connections: HashMap<String, client::Handle<Client>>,
+    connections: HashMap<String, Arc<client::Handle<Client>>>,
+    remote_forwards: HashMap<String, forwarding::RemoteForwards>,
+    forwards: HashMap<String, forwarding::Forward>,
+    saved_forwards: forwarding::SavedForwards,
+    shutting_down: bool,
     errors: HashMap<String, String>,
     streams: HashMap<String, streams::StreamHandle>,
     connection_ids: HashMap<String, String>,
@@ -132,6 +151,10 @@ impl SshService {
                 jobs: HashMap::new(),
                 challenges: HashMap::new(),
                 connections: HashMap::new(),
+                remote_forwards: HashMap::new(),
+                forwards: HashMap::new(),
+                saved_forwards: Default::default(),
+                shutting_down: false,
                 errors: HashMap::new(),
                 streams: HashMap::new(),
                 connection_ids: HashMap::new(),
@@ -144,7 +167,8 @@ impl SshService {
     }
     pub fn with_database(db: Arc<crate::database::LocalDatabase>, legacy: PathBuf) -> Self {
         let mut service = Self::new(legacy.clone());
-        service.store = Mutex::new(Store::open_sql(db, legacy));
+        service.store = Mutex::new(Store::open_sql(db.clone(), legacy));
+        service.runtime.get_mut().saved_forwards = forwarding::SavedForwards::with_database(db);
         service
     }
     fn store(&self) -> Result<std::sync::MutexGuard<'_, Store>, String> {
@@ -219,6 +243,10 @@ impl SshService {
         let mut next = store.database()?.clone();
         next.profiles.retain(|profile| profile.id != id);
         store.commit(next)?;
+        runtime
+            .forwards
+            .retain(|_, forward| forward.info.profile_id != id);
+        runtime.remote_forwards.remove(id);
         runtime.connections.remove(id);
         runtime.challenges.remove(id);
         runtime.errors.remove(id);
@@ -259,6 +287,7 @@ impl SshService {
         let handler = Client {
             expected: None,
             observed: observed.clone(),
+            remote_forwards: Default::default(),
         };
         // Reject the key during this probe. No authentication is attempted.
         tokio::select! {
@@ -403,7 +432,7 @@ impl SshService {
         };
         let mut runtime = self.runtime.lock().await;
         if runtime.jobs.get(id).map(|job| &job.token) != Some(&token) {
-            if let Ok((handle, _)) = result {
+            if let Ok((handle, _, _)) = result {
                 let _ = handle
                     .disconnect(Disconnect::ByApplication, "Connection cancelled", "")
                     .await;
@@ -412,12 +441,16 @@ impl SshService {
         }
         runtime.jobs.remove(id);
         match result {
-            Ok((handle, method)) => {
+            Ok((handle, method, remote_forwards)) => {
                 runtime.authentication_methods.insert(id.into(), method);
                 runtime
                     .connection_ids
                     .insert(id.into(), Uuid::new_v4().to_string());
-                runtime.connections.insert(id.into(), handle);
+                runtime
+                    .forwards
+                    .retain(|_, forward| forward.info.profile_id != id);
+                runtime.remote_forwards.insert(id.into(), remote_forwards);
+                runtime.connections.insert(id.into(), Arc::new(handle));
                 Ok(())
             }
             Err(error) => {
@@ -433,13 +466,22 @@ impl SshService {
         password: &str,
         passphrase: Option<&str>,
         token: &str,
-    ) -> Result<(client::Handle<Client>, &'static str), String> {
+    ) -> Result<
+        (
+            client::Handle<Client>,
+            &'static str,
+            forwarding::RemoteForwards,
+        ),
+        String,
+    > {
         let expected =
             expected.ok_or("Verify and trust the server's host identity before authenticating.")?;
         let observed = Arc::new(AsyncMutex::new(None));
+        let remote_forwards = forwarding::RemoteForwards::default();
         let handler = Client {
             expected: Some(expected.clone()),
             observed: observed.clone(),
+            remote_forwards: remote_forwards.clone(),
         };
         let result = timeout(
             NETWORK_TIMEOUT,
@@ -486,7 +528,7 @@ impl SshService {
         )
         .await;
         match authenticated {
-            Ok(Ok(method)) => Ok((handle, method)),
+            Ok(Ok(method)) => Ok((handle, method, remote_forwards)),
             failure => {
                 let _ = handle
                     .disconnect(Disconnect::ByApplication, "Authentication failed", "")
@@ -501,7 +543,7 @@ impl SshService {
     pub async fn disconnect(&self, id: &str) -> Result<(), String> {
         self.files.invalidate(id);
         self.docker_manager.invalidate(id);
-        let handle = {
+        let (forwards, remote, handle) = {
             let mut runtime = self.runtime.lock().await;
             runtime.jobs.remove(id);
             runtime.challenges.remove(id);
@@ -525,15 +567,12 @@ impl SshService {
                 runtime.unresolved_changes.insert(id.into(), probe);
             }
             runtime.streams.retain(|_, stream| stream.profile_id != id);
-            runtime.connections.remove(id)
+            let forwards = forwarding::take_profile_forwards(&mut runtime, id);
+            let remote = runtime.remote_forwards.remove(id);
+            let handle = runtime.connections.remove(id);
+            (forwards, remote, handle)
         };
-        if let Some(handle) = handle {
-            let _ = timeout(
-                Duration::from_secs(3),
-                handle.disconnect(Disconnect::ByApplication, "Disconnected by user", ""),
-            )
-            .await;
-        }
+        forwarding::close_connection(forwards, remote, handle).await;
         Ok(())
     }
     pub async fn statuses(&self) -> Vec<ConnectionStatus> {

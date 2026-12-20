@@ -123,6 +123,11 @@ pub fn run() {
                 ssh::ssh_trust,
                 ssh::ssh_connect,
                 ssh::ssh_disconnect,
+                ssh::forwarding::ssh_forward_start,
+                ssh::forwarding::ssh_forward_list,
+                ssh::forwarding::ssh_forward_stop,
+                ssh::forwarding::ssh_forward_resume,
+                ssh::forwarding::ssh_forward_delete,
                 ssh::setup_packages::ssh_setup_packages_command,
                 ssh::setup_packages::ssh_setup_packages_scan,
                 ssh::setup_packages::ssh_setup_packages_prepare,
@@ -166,6 +171,23 @@ pub fn run() {
             ];
             handler(invoke)
         })
-        .run(tauri::generate_context!())
-        .expect("error while running VPS Pilot");
+        .build(tauri::generate_context!())
+        .expect("error while building VPS Pilot")
+        .run(|app, event| {
+            if matches!(
+                event,
+                tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+            ) {
+                let service = app.state::<ssh::SshService>();
+                // The exit callback runs before process termination. Give SSH
+                // servers time to acknowledge cancellation of their listeners.
+                tauri::async_runtime::block_on(async {
+                    let _ = tokio::time::timeout(
+                        std::time::Duration::from_secs(7),
+                        service.shutdown_forwards(),
+                    )
+                    .await;
+                });
+            }
+        });
 }

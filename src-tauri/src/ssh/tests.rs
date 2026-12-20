@@ -1118,6 +1118,7 @@ async fn agent_signs_for_the_selected_key_without_reading_real_user_agents() {
     let handler = Client {
         expected: None,
         observed: Arc::new(AsyncMutex::new(None)),
+        remote_forwards: Default::default(),
     };
     // Pin the local fixture's public host key before asking the agent to sign.
     let (_dir, service) = service();

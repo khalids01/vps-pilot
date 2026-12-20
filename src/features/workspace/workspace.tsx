@@ -21,7 +21,7 @@ import {
   Terminal,
   Workflow,
 } from "lucide-react";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -48,6 +48,7 @@ import {
   SidebarTrigger,
 } from "@/components/ui/sidebar";
 import { Tabs, TabsContent, TabsList } from "@/components/ui/tabs";
+import { useDeviceLocked } from "@/features/security/lock-context";
 import { SettingsPage } from "@/features/settings/settings-page";
 import {
   address,
@@ -60,6 +61,7 @@ import {
   useConnectionStatuses,
   useServerProfiles,
 } from "@/features/ssh/api";
+import { PortForwarding } from "@/features/ssh/port-forwarding";
 import { ProfileManager } from "@/features/ssh/profile-manager";
 import { RemoteWorkspace } from "@/features/ssh/remote-workspace";
 import {
@@ -283,6 +285,8 @@ function ServerWorkspace({
   preferences,
   onPreferencesChange,
   onSettings,
+  onPortForwarding,
+  forwardingContent,
   settingsOpen,
   sidebarCollapsed,
   onSidebarCollapsedChange,
@@ -291,6 +295,8 @@ function ServerWorkspace({
   preferences: ServerPreferences;
   onPreferencesChange: (patch: Partial<ServerPreferences>) => void;
   onSettings: () => void;
+  onPortForwarding: () => void;
+  forwardingContent?: ReactNode;
   settingsOpen: boolean;
   sidebarCollapsed: boolean;
   onSidebarCollapsedChange: (collapsed: boolean) => void;
@@ -335,7 +341,10 @@ function ServerWorkspace({
                       {items
                         .filter(({ id }) => id !== "helper")
                         .map(({ id, label, icon: Icon }) => {
-                          const active = !settingsOpen && selectedTool === id;
+                          const active =
+                            !settingsOpen &&
+                            !forwardingContent &&
+                            selectedTool === id;
                           return (
                             <SidebarMenuItem key={id}>
                               <SidebarMenuButton
@@ -363,6 +372,8 @@ function ServerWorkspace({
               <AppSidebarFooter
                 settingsOpen={settingsOpen}
                 onSettings={onSettings}
+                onPortForwarding={onPortForwarding}
+                forwardingOpen={!!forwardingContent}
               />
               <UpdateSidebarNotice />
               <SidebarVersion />
@@ -370,9 +381,10 @@ function ServerWorkspace({
           </Sidebar>
         </nav>
         {settingsOpen && <SettingsPage />}
+        {forwardingContent}
         <main
           aria-label={`${server.name}: ${tool.label}`}
-          className={`${settingsOpen ? "hidden" : ""} min-h-0 min-w-0 flex-1 overflow-y-auto p-5 sm:p-8`}
+          className={`${settingsOpen || forwardingContent ? "hidden" : ""} min-h-0 min-w-0 flex-1 overflow-y-auto p-5 sm:p-8`}
         >
           <div
             className={`mx-auto w-full max-w-6xl ${selectedTool === "terminal" ? "flex min-h-full flex-col" : ""}`}
@@ -470,11 +482,16 @@ function WorkspaceContent() {
   const modalBoundary = useModalBoundary();
   const fleet = useFleet();
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const locked = useDeviceLocked();
   const { preferences, setPreferences, notice } = useWorkspacePreferences();
   const { openServerIds, activeServerId } = preferences;
   const setSidebarCollapsed = (sidebarCollapsed: boolean) =>
     setPreferences((current) => ({ ...current, sidebarCollapsed }));
-  const fleetOpen = preferences.page === "fleet" || !openServerIds.length;
+  const forwardingOpen = preferences.page === "forwarding";
+  const fleetOpen =
+    preferences.page === "fleet" ||
+    !activeServerId ||
+    !openServerIds.includes(activeServerId);
   const [connectionErrors, setConnectionErrors] = useState<
     Record<string, boolean>
   >({});
@@ -492,25 +509,91 @@ function WorkspaceContent() {
   const statuses = useConnectionStatuses(Boolean(profiles.data?.length));
   const queryClient = useQueryClient();
   useEffect(() => {
+    let lastSpace = -Infinity;
+    const reset = () => {
+      lastSpace = -Infinity;
+    };
     const key = (event: KeyboardEvent) => {
+      const dialog = document.querySelector(
+        '[role="dialog"], [role="alertdialog"]',
+      );
+      if (locked) return;
       if (
         (event.ctrlKey || event.metaKey) &&
         !event.altKey &&
         event.key.toLowerCase() === "k"
       ) {
-        if (document.querySelector('[role="dialog"]') && !paletteOpen) return;
+        reset();
+        if (dialog && !paletteOpen) return;
         event.preventDefault();
         event.stopPropagation();
-        setPaletteOpen((open) => !open);
+        if (!event.repeat) setPaletteOpen((open) => !open);
+        return;
+      }
+      if (
+        event.key !== " " ||
+        event.repeat ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.isComposing ||
+        paletteOpen ||
+        dialog ||
+        event.defaultPrevented
+      ) {
+        reset();
+        return;
+      }
+      const target = event.target;
+      if (target instanceof HTMLElement) {
+        const textOrControl =
+          target.isContentEditable ||
+          target.closest(
+            'input, textarea, select, [contenteditable], .xterm, .cm-editor, [role="textbox"], [role="combobox"], [role="listbox"], [role="menu"], [role="tab"], [role="checkbox"], [role="switch"], [role="slider"], [role="radio"]',
+          );
+        const button = target.closest('button, [role="button"], a[href]');
+        const navigationButton = target.closest(
+          'nav [data-slot="sidebar-menu-button"]',
+        );
+        if (textOrControl || (button && !navigationButton)) {
+          reset();
+          return;
+        }
+      }
+      if (event.timeStamp - lastSpace <= 350) {
+        reset();
+        event.preventDefault();
+        event.stopPropagation();
+        setPaletteOpen(true);
+      } else {
+        lastSpace = event.timeStamp;
       }
     };
     window.addEventListener("keydown", key, true);
-    return () => window.removeEventListener("keydown", key, true);
-  }, [paletteOpen]);
+    window.addEventListener("blur", reset);
+    window.addEventListener("pointerdown", reset, true);
+    return () => {
+      window.removeEventListener("keydown", key, true);
+      window.removeEventListener("blur", reset);
+      window.removeEventListener("pointerdown", reset, true);
+    };
+  }, [locked, paletteOpen]);
   const showFleet = () => {
     setSettingsOpen(false);
     setPreferences((current) => ({ ...current, page: "fleet" }));
   };
+  const showForwarding = () => {
+    setSettingsOpen(false);
+    setPreferences((current) => ({ ...current, page: "forwarding" }));
+  };
+  const forwardingPage =
+    forwardingOpen && !settingsOpen ? (
+      <PortForwarding
+        profiles={profiles.data ?? []}
+        statuses={statuses.data ?? []}
+      />
+    ) : undefined;
   const tabInfo = (id: string) => {
     const sample = sampleServers.find((server) => server.id === id);
     if (sample) return sample;
@@ -647,7 +730,7 @@ function WorkspaceContent() {
             size="icon"
             className="mb-1 shrink-0"
             aria-label="Fleet home"
-            aria-pressed={fleetOpen && !settingsOpen}
+            aria-pressed={fleetOpen && !settingsOpen && !forwardingOpen}
             onClick={showFleet}
           >
             <House />
@@ -698,6 +781,17 @@ function WorkspaceContent() {
                       }
                       index={index}
                       connectionError={connectionErrors[id]}
+                      onActivate={
+                        forwardingOpen && activeServerId === id
+                          ? () => {
+                              setSettingsOpen(false);
+                              setPreferences((current) => ({
+                                ...current,
+                                page: "server",
+                              }));
+                            }
+                          : undefined
+                      }
                       onConnectionAction={
                         id.startsWith("remote:")
                           ? () => {
@@ -731,7 +825,7 @@ function WorkspaceContent() {
             size="icon"
             className="mb-1 shrink-0"
             aria-label="Open command palette"
-            title="Search servers and tools (Ctrl/Cmd+K)"
+            title="Search servers and tools (double Space or Ctrl/Cmd+K)"
             onClick={() => setPaletteOpen(true)}
           >
             <Search />
@@ -780,6 +874,12 @@ function WorkspaceContent() {
                       void statuses.refetch();
                     }}
                     onSettings={() => setSettingsOpen(true)}
+                    onPortForwarding={showForwarding}
+                    forwardingContent={
+                      !fleetOpen && activeServerId === id
+                        ? forwardingPage
+                        : undefined
+                    }
                     settingsOpen={
                       settingsOpen && !fleetOpen && activeServerId === id
                     }
@@ -839,6 +939,7 @@ function WorkspaceContent() {
                       setSettingsOpen(false);
                       setPreferences((current) => ({
                         ...current,
+                        page: "server",
                         servers: {
                           ...current.servers,
                           [id]: {
@@ -884,6 +985,12 @@ function WorkspaceContent() {
               <ServerWorkspace
                 server={server}
                 onSettings={() => setSettingsOpen(true)}
+                onPortForwarding={showForwarding}
+                forwardingContent={
+                  !fleetOpen && activeServerId === id
+                    ? forwardingPage
+                    : undefined
+                }
                 settingsOpen={
                   settingsOpen && !fleetOpen && activeServerId === id
                 }
@@ -894,6 +1001,7 @@ function WorkspaceContent() {
                   if (patch.tool) setSettingsOpen(false);
                   setPreferences((current) => ({
                     ...current,
+                    ...(patch.tool ? { page: "server" as const } : {}),
                     servers: {
                       ...current.servers,
                       [server.id]: { ...current.servers[server.id], ...patch },
@@ -922,7 +1030,27 @@ function WorkspaceContent() {
                 <SidebarHeader className="hidden md:flex">
                   <SidebarTrigger aria-label="Toggle navigation sidebar" />
                 </SidebarHeader>
-                <SidebarContent />
+                <SidebarContent className="px-2 py-2">
+                  <SidebarMenu>
+                    <SidebarMenuItem>
+                      <SidebarMenuButton
+                        isActive={forwardingOpen && !settingsOpen}
+                        aria-current={
+                          forwardingOpen && !settingsOpen ? "page" : undefined
+                        }
+                        aria-label="Port Forwarding"
+                        tooltip="Port Forwarding"
+                        className={`h-10 gap-3 px-3 data-active:text-primary! ${forwardingOpen && !settingsOpen ? "" : "text-muted-foreground"}`}
+                        onClick={showForwarding}
+                      >
+                        <Network className="size-4" aria-hidden="true" />
+                        <span className="truncate transition-opacity duration-200 group-data-[collapsible=icon]:opacity-0">
+                          Port Forwarding
+                        </span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  </SidebarMenu>
+                </SidebarContent>
                 <SidebarFooter>
                   <AppSidebarFooter
                     settingsOpen={settingsOpen}
@@ -933,9 +1061,11 @@ function WorkspaceContent() {
                 </SidebarFooter>
               </Sidebar>
             </nav>
-            <div className="order-3 flex min-h-0 flex-1 flex-col md:order-none">
+            <div className="order-3 flex min-h-0 min-w-0 flex-1 flex-col md:order-none">
               {settingsOpen ? (
                 <SettingsPage />
+              ) : forwardingOpen ? (
+                forwardingPage
               ) : (
                 <FleetHome
                   profiles={profiles.data ?? []}
@@ -966,6 +1096,7 @@ function WorkspaceContent() {
           activeId={activeServerId}
           onOpen={openRemote}
           onHome={showFleet}
+          onPortForwarding={showForwarding}
           onSettings={() => {
             setPreferences((current) => ({ ...current, page: "fleet" }));
             setSettingsOpen(true);

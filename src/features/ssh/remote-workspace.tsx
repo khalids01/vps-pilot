@@ -15,7 +15,14 @@ import {
   Terminal,
   Workflow,
 } from "lucide-react";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import {
   ContextMenu,
@@ -123,6 +130,8 @@ interface RemoteWorkspaceProps {
   active: boolean;
   onSelectTool: (tool: ToolId) => void;
   onSettings: () => void;
+  onPortForwarding: () => void;
+  forwardingContent?: ReactNode;
   settingsOpen: boolean;
   sidebarCollapsed: boolean;
   onSidebarCollapsedChange: (collapsed: boolean) => void;
@@ -168,6 +177,8 @@ function RemoteWorkspaceContent({
   active,
   onSelectTool: navigate,
   onSettings,
+  onPortForwarding,
+  forwardingContent,
   settingsOpen,
   sidebarCollapsed,
   onSidebarCollapsedChange,
@@ -345,7 +356,11 @@ function RemoteWorkspaceContent({
     onConnectionRequestHandled?.(connectionRequest);
   }, [active, connectionRequest, onConnectionRequestHandled]);
   function renderTool(id: ToolId) {
-    const visible = active && !settingsOpen && visibleTools.includes(id);
+    const visible =
+      active &&
+      !settingsOpen &&
+      !forwardingContent &&
+      visibleTools.includes(id);
     switch (id) {
       case "terminal":
         return (
@@ -596,7 +611,8 @@ function RemoteWorkspaceContent({
                   { label: "Network", icon: Network },
                   { label: "Processes", icon: Workflow },
                 ].map(({ label, icon: Icon }) => {
-                  const active = !settingsOpen && label === tool;
+                  const active =
+                    !settingsOpen && !forwardingContent && label === tool;
                   return (
                     <SidebarMenuItem key={label}>
                       <ContextMenu>
@@ -653,6 +669,8 @@ function RemoteWorkspaceContent({
               <AppSidebarFooter
                 settingsOpen={settingsOpen}
                 onSettings={onSettings}
+                onPortForwarding={onPortForwarding}
+                forwardingOpen={!!forwardingContent}
               />
               <UpdateSidebarNotice />
               <SidebarVersion />
@@ -660,10 +678,11 @@ function RemoteWorkspaceContent({
           </Sidebar>
         </nav>
         {settingsOpen && <SettingsPage />}
+        {forwardingContent}
         <main
           ref={toolArea}
           aria-label={`${profile.name}: Connection`}
-          className={`${settingsOpen ? "hidden" : "grid"} relative isolate has-[.terminal-view-full]:z-30 min-h-0 min-w-0 flex-1 overflow-hidden`}
+          className={`${settingsOpen || forwardingContent ? "hidden" : "grid"} relative isolate has-[.terminal-view-full]:z-30 min-h-0 min-w-0 flex-1 overflow-hidden`}
           style={{
             gridTemplateColumns: activePair
               ? `minmax(0, ${ratio}fr) 6px minmax(0, ${100 - ratio}fr)`

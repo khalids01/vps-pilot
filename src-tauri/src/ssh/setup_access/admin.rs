@@ -930,9 +930,11 @@ impl SshService {
         let target_host = profile.host.clone();
         let port = profile.port;
         let observed = Arc::new(tokio::sync::Mutex::new(None));
+        let remote_forwards = crate::ssh::forwarding::RemoteForwards::default();
         let handler = super::Client {
             expected: Some(expected.clone()),
             observed: observed.clone(),
+            remote_forwards: remote_forwards.clone(),
         };
         let connecting = timeout(
             NETWORK_TIMEOUT,
@@ -1109,8 +1111,13 @@ impl SshService {
         }
         let view = proof.view();
         self.setup_access.insert_admin_proof(proof)?;
-        self.setup_access
-            .insert_admin_handle(&view.proof_id, handle)?;
+        self.setup_access.insert_admin_handle(
+            &view.proof_id,
+            crate::ssh::forwarding::VerifiedConnection {
+                handle,
+                remote_forwards,
+            },
+        )?;
         Ok(view)
     }
 
@@ -1239,8 +1246,11 @@ impl SshService {
                 .connection_ids
                 .insert(saved.id.clone(), connection_id.clone());
             runtime
+                .remote_forwards
+                .insert(saved.id.clone(), candidate.handle.remote_forwards);
+            runtime
                 .connections
-                .insert(saved.id.clone(), candidate.handle);
+                .insert(saved.id.clone(), Arc::new(candidate.handle.handle));
             runtime.errors.remove(&saved.id);
         }
         Ok(super::SetupAdminPromotionResult {
