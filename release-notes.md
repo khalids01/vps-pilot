@@ -1,7 +1,7 @@
-# VPS Pilot 0.3.4
+# VPS Pilot 0.3.5
 
-- Forward TCP ports between your local host and a connected VPS in either direction.
-- Save forwarding configurations and start, stop, or delete them from the Port Forwarding page.
-- Release listening ports and close forwarded connections when stopping a tunnel, disconnecting a VPS, or exiting the app.
-- Open Port Forwarding from any VPS sidebar while keeping the workspace navigation available.
-- Double-tap Space to open global search, with support for finding Port Forwarding, servers, and tools.
+- Forward a TCP service between two connected machines through the desktop's SSH sessions.
+- Add multiple destinations to one source and start or stop each saved forward independently.
+- Disable a machine in the opposite selector when it is already selected.
+
+Linux x64 is the tested desktop build. Windows x64 and macOS (Apple Silicon and Intel) are previews without maintainer runtime testing. Windows installers are unsigned. macOS builds are ad-hoc signed and have no Apple notarization.

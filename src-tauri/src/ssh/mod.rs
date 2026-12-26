@@ -117,7 +117,7 @@ pub struct SshService {
     docker_manager: docker::manager::State,
     setup_access: setup_access::State,
     store: Mutex<Store>,
-    runtime: AsyncMutex<Runtime>,
+    runtime: Arc<AsyncMutex<Runtime>>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -147,7 +147,7 @@ impl SshService {
             docker_manager: docker::manager::State::default(),
             setup_access: setup_access::State::default(),
             store: Mutex::new(Store::open(path)),
-            runtime: AsyncMutex::new(Runtime {
+            runtime: Arc::new(AsyncMutex::new(Runtime {
                 jobs: HashMap::new(),
                 challenges: HashMap::new(),
                 connections: HashMap::new(),
@@ -162,13 +162,16 @@ impl SshService {
                 setup_access_verified: HashMap::new(),
                 approvals: HashMap::new(),
                 unresolved_changes: HashMap::new(),
-            }),
+            })),
         }
     }
     pub fn with_database(db: Arc<crate::database::LocalDatabase>, legacy: PathBuf) -> Self {
         let mut service = Self::new(legacy.clone());
         service.store = Mutex::new(Store::open_sql(db.clone(), legacy));
-        service.runtime.get_mut().saved_forwards = forwarding::SavedForwards::with_database(db);
+        Arc::get_mut(&mut service.runtime)
+            .unwrap()
+            .get_mut()
+            .saved_forwards = forwarding::SavedForwards::with_database(db);
         service
     }
     fn store(&self) -> Result<std::sync::MutexGuard<'_, Store>, String> {
@@ -567,6 +570,7 @@ impl SshService {
                 runtime.unresolved_changes.insert(id.into(), probe);
             }
             runtime.streams.retain(|_, stream| stream.profile_id != id);
+            forwarding::stop_source_forwards(&mut runtime, id).await;
             let forwards = forwarding::take_profile_forwards(&mut runtime, id);
             let remote = runtime.remote_forwards.remove(id);
             let handle = runtime.connections.remove(id);

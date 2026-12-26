@@ -2,6 +2,7 @@ const repository = "https://github.com/khalids01/vps-pilot";
 const platforms = [
   {
     name: "Linux",
+    status: "TESTED",
     icon: ">_",
     description:
       "A portable AppImage or native packages for Debian, Ubuntu, Fedora and RHEL. x64 desktops.",
@@ -11,13 +12,13 @@ const platforms = [
       ["Fedora / RHEL", "VPS-Pilot-linux-x64.rpm"],
     ],
   },
-  /*
   {
     name: "macOS",
+    status: "PREVIEW",
     icon: "⌘",
     description:
       "Native builds for Apple Silicon and Intel Macs. Choose the architecture of your Mac.",
-    note: "Ad-hoc signed; not Apple notarized.",
+    note: "Ad-hoc signed. No Apple notarization.",
     formats: [
       ["Apple Silicon", "VPS-Pilot-macos-apple-silicon.dmg"],
       ["Intel", "VPS-Pilot-macos-intel.dmg"],
@@ -25,6 +26,7 @@ const platforms = [
   },
   {
     name: "Windows",
+    status: "PREVIEW",
     icon: "⊞",
     description:
       "A standard setup executable or Windows Installer package. Both for 64-bit Windows.",
@@ -34,7 +36,6 @@ const platforms = [
       ["Installer .msi", "VPS-Pilot-windows-x64.msi"],
     ],
   },
-  */
 ];
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -65,7 +66,7 @@ function render(release) {
     const top = element("div", "", "platform-top");
     top.append(
       element("span", platform.icon, "platform-icon"),
-      element("span", tag ? "DESKTOP" : "RELEASES", "badge"),
+      element("span", platform.status, "badge"),
     );
     card.append(
       top,

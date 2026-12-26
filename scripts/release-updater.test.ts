@@ -9,7 +9,7 @@ const script = publish.split("          script: |\n")[1].split("\n").map(line =>
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
 
 async function simulate(missingSignature = false, failInstallerCopy = false, wrongRelease = false) {
-  const suffixes = ["_amd64.deb", "_amd64.AppImage", ".x86_64.rpm"];
+  const suffixes = ["_amd64.deb", "_amd64.AppImage", ".x86_64.rpm", "_x64-setup.exe", "_x64_en-US.msi", "_aarch64.app.tar.gz", "_x64.app.tar.gz", "_aarch64.dmg", "_x64.dmg"];
   const assets = suffixes.flatMap((suffix, index) => {
     const name = `VPS.Pilot_0.2.0${suffix}`;
     const artifact = { id: index * 2, name, browser_download_url: `https://github.com/example/vps-pilot/releases/download/v0.2.0-build.99/${name}` };
@@ -45,12 +45,15 @@ test("release publishes signed targets with the embedded version and checksums t
   const manifest = JSON.parse(bytes.toString());
   expect(manifest.version).toBe("0.2.0");
   expect(manifest.notes).toBe("Terminal improvements");
-  expect(Object.keys(manifest.platforms)).toHaveLength(4);
+  expect(Object.keys(manifest.platforms)).toHaveLength(11);
   expect(manifest.platforms["linux-x86_64-deb"].url).toEndWith("_amd64.deb");
   expect(manifest.platforms["linux-x86_64-rpm"].url).toEndWith(".x86_64.rpm");
+  expect(manifest.platforms["windows-x86_64-nsis"].url).toEndWith("_x64-setup.exe");
+  expect(manifest.platforms["darwin-aarch64"].url).toEndWith("_aarch64.app.tar.gz");
+  expect(manifest.platforms["darwin-x86_64"].url).toEndWith("_x64.app.tar.gz");
   for (const target of Object.values(manifest.platforms) as { signature: string }[]) expect(target.signature).toBe("signed-artifact");
   expect(uploaded.get("SHA256SUMS.txt")!.toString()).toContain(createHash("sha256").update(bytes).digest("hex") + "  latest.json");
-  for(const name of ["VPS-Pilot-linux-x64.deb","VPS-Pilot-linux-x64.AppImage","VPS-Pilot-linux-x64.rpm"]){
+  for(const name of ["VPS-Pilot-linux-x64.deb","VPS-Pilot-linux-x64.AppImage","VPS-Pilot-linux-x64.rpm","VPS-Pilot-windows-x64-setup.exe","VPS-Pilot-windows-x64.msi","VPS-Pilot-macos-apple-silicon.dmg","VPS-Pilot-macos-intel.dmg"]){
     expect(uploaded.get(name)!.toString()).toBe("artifact-bytes");
     expect(uploaded.get("SHA256SUMS.txt")!.toString()).toContain("  "+name);
   }

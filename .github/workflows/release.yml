@@ -46,7 +46,7 @@ jobs:
             if (!release) {
               release = (await github.rest.repos.createRelease({owner, repo, tag_name: tag,
                 target_commitish: context.sha, name: `VPS Pilot ${tag}`, draft: true, prerelease: true,
-                body: 'Early preview for Linux. See README.md for supported systems.'})).data;
+                body: 'Linux x64 is the tested desktop platform. Windows and macOS installers are previews. See README.md for details.'})).data;
             }
             core.setOutput('release_id', String(release.id));
   build:
@@ -60,15 +60,15 @@ jobs:
           - platform: ubuntu-22.04
             args: ""
             target: ""
-          # - platform: windows-latest
-          #   args: ""
-          #   target: ""
-          # - platform: macos-latest
-          #   args: --target aarch64-apple-darwin
-          #   target: aarch64-apple-darwin
-          # - platform: macos-latest
-          #   args: --target x86_64-apple-darwin
-          #   target: x86_64-apple-darwin
+          - platform: windows-2025
+            args: ""
+            target: ""
+          - platform: macos-15
+            args: --target aarch64-apple-darwin
+            target: aarch64-apple-darwin
+          - platform: macos-15-intel
+            args: --target x86_64-apple-darwin
+            target: x86_64-apple-darwin
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v5
@@ -128,11 +128,12 @@ jobs:
         if: runner.os == 'Linux'
         run: python3 tests/fixtures/docker-policy.test.py
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
-      - run: cargo test --manifest-path src-tauri/Cargo.toml --lib --locked
+      - if: runner.os == 'Linux'
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib --locked
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # APPLE_SIGNING_IDENTITY: "-"
+          APPLE_SIGNING_IDENTITY: "-"
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
@@ -140,9 +141,6 @@ jobs:
           tagName: ${{ needs.prepare.outputs.tag }}
           releaseCommitish: ${{ github.sha }}
           releaseName: VPS Pilot ${{ needs.prepare.outputs.tag }}
-          releaseBody: |
-            Early preview of VPS Pilot. File writes and Docker management require reviewed approvals and native safety checks. Interactive SSH terminals run commands with your normal permissions.
-            See README.md for supported systems and current limitations.
           releaseDraft: true
           prerelease: true
           uploadUpdaterJson: false
@@ -193,10 +191,10 @@ jobs:
             const appimage = await entry('_amd64.AppImage');
             const deb = await entry('_amd64.deb');
             const rpm = await entry('.x86_64.rpm');
-            // const nsis = await entry('_x64-setup.exe');
-            // const msi = await entry('_x64_en-US.msi');
-            // const macArm = await entry('_aarch64.app.tar.gz');
-            // const macIntel = await entry('_x64.app.tar.gz');
+            const nsis = await entry('_x64-setup.exe');
+            const msi = await entry('_x64_en-US.msi');
+            const macArm = await entry('_aarch64.app.tar.gz');
+            const macIntel = await entry('_x64.app.tar.gz');
             const manifest = {
               version, notes, pub_date: new Date().toISOString(),
               platforms: {
@@ -204,13 +202,13 @@ jobs:
                 'linux-x86_64-appimage': appimage,
                 'linux-x86_64-deb': deb,
                 'linux-x86_64-rpm': rpm,
-                // 'windows-x86_64': nsis,
-                // 'windows-x86_64-nsis': nsis,
-                // 'windows-x86_64-msi': msi,
-                // 'darwin-aarch64': macArm,
-                // 'darwin-aarch64-app': macArm,
-                // 'darwin-x86_64': macIntel,
-                // 'darwin-x86_64-app': macIntel,
+                'windows-x86_64': nsis,
+                'windows-x86_64-nsis': nsis,
+                'windows-x86_64-msi': msi,
+                'darwin-aarch64': macArm,
+                'darwin-aarch64-app': macArm,
+                'darwin-x86_64': macIntel,
+                'darwin-x86_64-app': macIntel,
               }
             };
             // Stable website URLs must exist before this release can become latest.
@@ -218,10 +216,10 @@ jobs:
               ['_amd64.deb', 'VPS-Pilot-linux-x64.deb'],
               ['_amd64.AppImage', 'VPS-Pilot-linux-x64.AppImage'],
               ['.x86_64.rpm', 'VPS-Pilot-linux-x64.rpm'],
-              // ['_x64-setup.exe', 'VPS-Pilot-windows-x64-setup.exe'],
-              // ['_x64_en-US.msi', 'VPS-Pilot-windows-x64.msi'],
-              // ['_aarch64.dmg', 'VPS-Pilot-macos-apple-silicon.dmg'],
-              // ['_x64.dmg', 'VPS-Pilot-macos-intel.dmg'],
+              ['_x64-setup.exe', 'VPS-Pilot-windows-x64-setup.exe'],
+              ['_x64_en-US.msi', 'VPS-Pilot-windows-x64.msi'],
+              ['_aarch64.dmg', 'VPS-Pilot-macos-apple-silicon.dmg'],
+              ['_x64.dmg', 'VPS-Pilot-macos-intel.dmg'],
             ];
             const stableAssets = [];
             for (const [suffix, name] of installerNames) {

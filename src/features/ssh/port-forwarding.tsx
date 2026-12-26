@@ -1,6 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowRight, LoaderCircle, Play, Square, Trash2 } from "lucide-react";
+import {
+  ArrowRight,
+  LoaderCircle,
+  Play,
+  Plus,
+  Square,
+  Trash2,
+  X,
+} from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -31,6 +39,7 @@ interface Forward {
   id: string;
   profileId: string;
   fromHost: boolean;
+  sourceProfileId?: string;
   fromPort: number;
   toPort: number;
   active: boolean;
@@ -56,9 +65,10 @@ export function PortForwarding({
     ),
   );
   const [from, setFrom] = useState("");
-  const [to, setTo] = useState(host);
+  const [destinations, setDestinations] = useState([
+    { id: "first", machine: "", port: "" },
+  ]);
   const [fromPort, setFromPort] = useState("");
-  const [toPort, setToPort] = useState("");
   const [pending, setPending] = useState<{
     id: string;
     action: ForwardAction;
@@ -81,14 +91,29 @@ export function PortForwarding({
       : (profiles.find((profile) => profile.id === id)?.name ?? "VPS");
   const selectable = (id: string) =>
     id === host || connected.some((profile) => profile.id === id);
+  const sameMachine = destinations.some(({ machine }) => machine === from);
+  const duplicateDestination =
+    new Set(
+      destinations.map(({ machine, port }) => `${machine}:${Number(port)}`),
+    ).size !== destinations.length;
   const ready =
     desktopAvailable &&
-    from !== to &&
     selectable(from) &&
-    selectable(to) &&
-    (from === host || to === host) &&
     validPort(fromPort) &&
-    validPort(toPort);
+    !sameMachine &&
+    !duplicateDestination &&
+    destinations.every(
+      ({ machine, port }) => selectable(machine) && validPort(port),
+    );
+
+  function updateDestination(
+    id: string,
+    patch: { machine?: string; port?: string },
+  ) {
+    setDestinations((rows) =>
+      rows.map((row) => (row.id === id ? { ...row, ...patch } : row)),
+    );
+  }
   async function run(
     id: string,
     action: ForwardAction,
@@ -110,7 +135,12 @@ export function PortForwarding({
   const forwards = tunnels.data ?? [];
   const activeCount = forwards.filter((forward) => forward.active).length;
   function endpoint(forward: Forward, source: boolean) {
-    const machine = forward.fromHost === source ? host : forward.profileId;
+    const machine = source
+      ? (forward.sourceProfileId ??
+        (forward.fromHost ? host : forward.profileId))
+      : forward.sourceProfileId || forward.fromHost
+        ? forward.profileId
+        : host;
     const port = source ? forward.fromPort : forward.toPort;
     return (
       <>
@@ -123,6 +153,7 @@ export function PortForwarding({
     value: string,
     onChange: (value: string) => void,
     id: string,
+    disabledMachines: readonly string[],
   ) {
     return (
       <Select
@@ -140,9 +171,15 @@ export function PortForwarding({
           </SelectValue>
         </SelectTrigger>
         <SelectContent alignItemWithTrigger={false}>
-          <SelectItem value={host}>Host</SelectItem>
+          <SelectItem value={host} disabled={disabledMachines.includes(host)}>
+            Host
+          </SelectItem>
           {connected.map((profile) => (
-            <SelectItem key={profile.id} value={profile.id}>
+            <SelectItem
+              key={profile.id}
+              value={profile.id}
+              disabled={disabledMachines.includes(profile.id)}
+            >
               <span className="truncate" title={profile.name}>
                 {profile.name}
               </span>
@@ -175,17 +212,35 @@ export function PortForwarding({
           onSubmit={(event) => {
             event.preventDefault();
             if (ready && !busy)
-              void run("create", "create", () =>
-                invoke("ssh_forward_start", {
-                  profileId: from === host ? to : from,
-                  fromHost: from === host,
-                  fromPort: Number(fromPort),
-                  toPort: Number(toPort),
-                }),
-              );
+              void run("create", "create", async () => {
+                const failed: typeof destinations = [];
+                const messages: string[] = [];
+                for (const { id, machine, port } of destinations) {
+                  try {
+                    await invoke("ssh_forward_start", {
+                      profileId: machine === host ? from : machine,
+                      sourceProfileId:
+                        from !== host && machine !== host ? from : null,
+                      fromHost: from === host,
+                      fromPort: Number(fromPort),
+                      toPort: Number(port),
+                    });
+                  } catch (error) {
+                    failed.push({ id, machine, port });
+                    messages.push(
+                      `${label(machine)}:${port} · ${safeError(error)}`,
+                    );
+                  }
+                }
+                if (failed.length > 0) {
+                  if (failed.length < destinations.length)
+                    setDestinations(failed);
+                  throw messages.join("\n");
+                }
+              });
           }}
         >
-          <div className="grid gap-5 sm:grid-cols-2">
+          <div className="grid items-start gap-5 sm:grid-cols-2">
             <div className="grid min-w-0 gap-4">
               <div className="grid min-w-0 gap-2">
                 <label htmlFor="forward-from" className="text-sm font-medium">
@@ -193,12 +248,9 @@ export function PortForwarding({
                 </label>
                 {machineSelect(
                   from,
-                  (value) => {
-                    setFrom(value);
-                    if (value !== host) setTo(host);
-                    else if (to === host) setTo("");
-                  },
+                  setFrom,
                   "forward-from",
+                  destinations.map(({ machine }) => machine),
                 )}
               </div>
               <div className="grid gap-2">
@@ -221,46 +273,96 @@ export function PortForwarding({
                 />
               </div>
             </div>
-            <div className="grid min-w-0 gap-4">
-              <div className="grid min-w-0 gap-2">
-                <label htmlFor="forward-to" className="text-sm font-medium">
-                  To
-                </label>
-                {machineSelect(
-                  to,
-                  (value) => {
-                    setTo(value);
-                    if (value !== host) setFrom(host);
-                    else if (from === host) setFrom("");
-                  },
-                  "forward-to",
-                )}
-              </div>
-              <div className="grid gap-2">
-                <label
-                  htmlFor="forward-to-port"
-                  className="text-sm font-medium"
-                >
-                  To Port
-                </label>
-                <Input
-                  id="forward-to-port"
-                  type="number"
-                  min={1}
-                  max={65535}
-                  required
-                  value={toPort}
-                  onChange={(event) => setToPort(event.target.value)}
-                  disabled={busy}
-                  placeholder="8080"
-                />
-              </div>
+            <div className="min-w-0 space-y-4">
+              {destinations.map(({ id, machine, port }, index) => {
+                const suffix = index ? ` ${index + 1}` : "";
+                const machineId = `forward-to-${id}`;
+                const portId = `forward-to-port-${id}`;
+                return (
+                  <div key={id} className="grid min-w-0 gap-4">
+                    <div className="grid min-w-0 gap-2">
+                      <label
+                        htmlFor={machineId}
+                        className="text-sm font-medium"
+                      >
+                        To{suffix}
+                      </label>
+                      <div className="flex min-w-0 items-center gap-2">
+                        <div className="min-w-0 flex-1">
+                          {machineSelect(
+                            machine,
+                            (value) =>
+                              updateDestination(id, { machine: value }),
+                            machineId,
+                            [from],
+                          )}
+                        </div>
+                        {destinations.length > 1 && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Remove destination ${index + 1}`}
+                            disabled={busy}
+                            onClick={() =>
+                              setDestinations((rows) =>
+                                rows.filter((row) => row.id !== id),
+                              )
+                            }
+                          >
+                            <X />
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="grid gap-2">
+                      <label htmlFor={portId} className="text-sm font-medium">
+                        To Port{suffix}
+                      </label>
+                      <Input
+                        id={portId}
+                        type="number"
+                        min={1}
+                        max={65535}
+                        required
+                        value={port}
+                        onChange={(event) =>
+                          updateDestination(id, { port: event.target.value })
+                        }
+                        disabled={busy}
+                        placeholder="8080"
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={() =>
+                  setDestinations((rows) => [
+                    ...rows,
+                    {
+                      id: crypto.randomUUID(),
+                      machine: "",
+                      port: rows[0].port,
+                    },
+                  ])
+                }
+              >
+                <Plus /> Add destination
+              </Button>
             </div>
           </div>
           <p className="text-sm text-muted-foreground">
             {connected.length === 0
               ? "Connect to a VPS to enable forwarding."
-              : "The service will be accessible on the destination machine at 127.0.0.1."}
+              : sameMachine
+                ? "Choose a destination different from the source."
+                : duplicateDestination
+                  ? "Use a different machine or port for each destination."
+                  : "The service will be accessible at 127.0.0.1 on each destination."}
           </p>
           <Button type="submit" size="lg" disabled={!ready || busy}>
             {pending?.action === "create" && (
@@ -269,7 +371,10 @@ export function PortForwarding({
             {pending?.action === "create" ? "Starting…" : "Start Forwarding"}
           </Button>
           {error?.id === "create" && (
-            <p role="alert" className="text-sm text-destructive">
+            <p
+              role="alert"
+              className="text-sm whitespace-pre-line text-destructive"
+            >
               {error.message}
             </p>
           )}
@@ -304,7 +409,10 @@ export function PortForwarding({
           ) : forwards.length > 0 ? (
             <ul className="divide-y overflow-hidden rounded-lg border">
               {forwards.map((forward) => {
-                const connected = selectable(forward.profileId);
+                const connected =
+                  selectable(forward.profileId) &&
+                  (!forward.sourceProfileId ||
+                    selectable(forward.sourceProfileId));
                 const loading = pending?.id === forward.id;
                 return (
                   <li key={forward.id} className="@container px-4 py-3">
@@ -335,7 +443,7 @@ export function PortForwarding({
                             {forward.active ? "Active" : "Stopped"}
                           </span>
                           {!forward.active && !connected && (
-                            <span>· VPS disconnected</span>
+                            <span>· SSH connection required</span>
                           )}
                         </div>
                       </div>

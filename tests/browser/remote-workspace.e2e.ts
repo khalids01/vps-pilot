@@ -711,8 +711,8 @@ test.beforeEach(async ({ page }) => {
           if (cmd === "ssh_profiles") return profiles;
           if (cmd === "ssh_forward_list") return Array.from(forwards.values());
           if (cmd === "ssh_forward_start") {
-            const existing = Array.from(forwards.values()).find((forward) => forward.profileId === args.profileId && forward.fromHost === args.fromHost && forward.fromPort === args.fromPort && forward.toPort === args.toPort);
-            const forward = { id: existing?.id ?? crypto.randomUUID(), profileId: args.profileId, fromHost: args.fromHost, fromPort: args.fromPort, toPort: args.toPort, active: true };
+            const existing = Array.from(forwards.values()).find((forward) => forward.profileId === args.profileId && forward.fromHost === args.fromHost && forward.sourceProfileId === args.sourceProfileId && forward.fromPort === args.fromPort && forward.toPort === args.toPort);
+            const forward = { id: existing?.id ?? crypto.randomUUID(), profileId: args.profileId, fromHost: args.fromHost, sourceProfileId: args.sourceProfileId, fromPort: args.fromPort, toPort: args.toPort, active: true };
             forwards.set(forward.id, forward);
             saveForwards();
             return forward;
@@ -5519,7 +5519,7 @@ test("port forwarding supports both directions and persists saved tunnels across
   expect(fromBox?.height).toBe(portBox?.height);
   expect(fromBox?.width).toBe(portBox?.width);
   await from.click();
-  await expect(page.getByRole("option", { name: "Fixture Alpha", exact: true })).toBeVisible();
+  await expect(page.locator('[data-slot="select-content"][data-open]').getByRole("option", { name: "Fixture Alpha", exact: true })).toBeVisible();
   await expect(from).toHaveAttribute("data-slot", "select-trigger");
   await expect(portInput).toHaveAttribute("data-slot", "input");
   await expect(start).toHaveAttribute("data-slot", "button");
@@ -5527,7 +5527,13 @@ test("port forwarding supports both directions and persists saved tunnels across
   await expect(popup).toHaveCSS("opacity", "1");
   const popupBox = await popup.boundingBox();
   expect(popupBox!.y).toBeGreaterThanOrEqual(fromBox!.y + fromBox!.height);
-  await page.getByRole("option", { name: "Fixture Alpha", exact: true }).click();
+  await page.locator('[data-slot="select-content"][data-open]').getByRole("option", { name: "Fixture Alpha", exact: true }).click();
+  await to.click();
+  await expect(page.locator('[data-slot="select-content"][data-open]').getByRole("option", { name: "Fixture Alpha", exact: true })).toHaveAttribute("aria-disabled", "true");
+  await page.locator('[data-slot="select-content"][data-open]').getByRole("option", { name: "Host", exact: true }).click();
+  await from.click();
+  await expect(page.locator('[data-slot="select-content"][data-open]').getByRole("option", { name: "Host", exact: true })).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Escape");
   await page.getByLabel("From Port", { exact: true }).fill("3000");
   await page.getByLabel("To Port", { exact: true }).fill("65536");
   await expect(start).toBeDisabled();
@@ -5536,8 +5542,19 @@ test("port forwarding supports both directions and persists saved tunnels across
   await expect(page.getByText("Fixture Alpha:3000", { exact: true })).toBeVisible();
   await expect(page.getByText("Host:8080", { exact: true })).toBeVisible();
   await to.click();
-  await page.getByRole("option", { name: "Fixture Beta", exact: true }).click();
-  await expect(from).toContainText("Host");
+  await page.locator('[data-slot="select-content"][data-open]').getByRole("option", { name: "Fixture Beta", exact: true }).click();
+  await expect(from).toContainText("Fixture Alpha");
+  await page.getByLabel("From Port", { exact: true }).fill("4000");
+  await page.getByLabel("To Port", { exact: true }).fill("9000");
+  await start.click();
+  const relay = page.getByRole("listitem").filter({ hasText: "Fixture Alpha:4000" });
+  await expect(relay).toContainText("Fixture Beta:9000");
+  await relay.getByRole("button", { name: "Delete forward" }).click();
+  await page.getByRole("dialog", { name: "Delete port forward?" }).getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(relay).toHaveCount(0);
+  await from.click();
+  await page.locator('[data-slot="select-content"][data-open]').getByRole("option", { name: "Host", exact: true }).click();
+  await expect(to).toContainText("Fixture Beta");
   await page.getByLabel("From Port", { exact: true }).fill("4000");
   await page.getByLabel("To Port", { exact: true }).fill("9000");
   await start.click();
@@ -5624,4 +5641,33 @@ test("port forwarding is reachable from a VPS and double Space opens global sear
   await expect(palette).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(palette).toHaveCount(0);
+});
+
+test("one forwarding source can start multiple independent destinations", async ({ page }) => {
+  await page.getByRole("button", { name: "Port Forwarding", exact: true }).click();
+  await page.getByRole("combobox", { name: "From", exact: true }).click();
+  await page.locator('[data-slot="select-content"][data-open]').getByRole("option", { name: "Fixture Alpha", exact: true }).click();
+  await page.getByLabel("From Port", { exact: true }).fill("18080");
+  await page.getByRole("combobox", { name: "To", exact: true }).click();
+  await page.locator('[data-slot="select-content"][data-open]').getByRole("option", { name: "Host", exact: true }).click();
+  await page.getByLabel("To Port", { exact: true }).fill("8080");
+  await page.getByRole("button", { name: "Add destination" }).click();
+  const second = page.getByRole("combobox", { name: "To 2", exact: true });
+  const start = page.getByRole("button", { name: "Start Forwarding" });
+  await second.click();
+  await expect(page.locator('[data-slot="select-content"][data-open]').getByRole("option", { name: "Fixture Alpha", exact: true })).toHaveAttribute("aria-disabled", "true");
+  await page.locator('[data-slot="select-content"][data-open]').getByRole("option", { name: "Host", exact: true }).click();
+  await expect(start).toBeDisabled();
+  await second.click();
+  await page.locator('[data-slot="select-content"][data-open]').getByRole("option", { name: "Fixture Beta", exact: true }).click();
+  await page.getByLabel("To Port 2", { exact: true }).fill("9000");
+  await start.click();
+
+  const hostForward = page.getByRole("listitem").filter({ hasText: "Host:8080" });
+  const remoteForward = page.getByRole("listitem").filter({ hasText: "Fixture Beta:9000" });
+  await expect(hostForward).toContainText("Fixture Alpha:18080");
+  await expect(remoteForward).toContainText("Fixture Alpha:18080");
+  await hostForward.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(hostForward.getByRole("button", { name: "Start", exact: true })).toBeVisible();
+  await expect(remoteForward.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
 });

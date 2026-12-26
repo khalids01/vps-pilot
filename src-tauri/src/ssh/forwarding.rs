@@ -19,6 +19,7 @@ const LOOPBACK: &str = "127.0.0.1";
 
 struct RemoteForward {
     target: u16,
+    source: Option<Arc<client::Handle<Client>>>,
     stop: watch::Receiver<bool>,
     clients: JoinSet<()>,
 }
@@ -43,12 +44,23 @@ impl RemoteForwards {
         };
         while forward.clients.try_join_next().is_some() {}
         let target = forward.target;
+        let source = forward.source.clone();
         let mut stop = forward.stop.clone();
         forward.clients.spawn(async move {
             tokio::select! {
                 _ = stop.changed() => {}
                 _ = async {
-                    if let Ok(Ok(mut socket)) = timeout(NETWORK_TIMEOUT, TcpStream::connect((LOOPBACK, target))).await {
+                    if let Some(source) = source {
+                        if let Ok(Ok(upstream)) = timeout(
+                            NETWORK_TIMEOUT,
+                            source.channel_open_direct_tcpip(LOOPBACK, target.into(), LOOPBACK, 0),
+                        ).await {
+                            reply.accept().await;
+                            let _ = tokio::io::copy_bidirectional(
+                                &mut upstream.into_stream(), &mut channel.into_stream(),
+                            ).await;
+                        }
+                    } else if let Ok(Ok(mut socket)) = timeout(NETWORK_TIMEOUT, TcpStream::connect((LOOPBACK, target))).await {
                         reply.accept().await;
                         let mut stream = channel.into_stream();
                         let _ = tokio::io::copy_bidirectional(&mut socket, &mut stream).await;
@@ -76,8 +88,22 @@ pub struct ForwardInfo {
     id: String,
     pub(super) profile_id: String,
     from_host: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_profile_id: Option<String>,
     from_port: u16,
     to_port: u16,
+}
+
+impl ForwardInfo {
+    fn valid_source(&self) -> bool {
+        self.source_profile_id.as_ref().is_none_or(|source| {
+            !self.from_host && source != &self.profile_id && uuid::Uuid::parse_str(source).is_ok()
+        })
+    }
+
+    fn listens_remotely(&self) -> bool {
+        self.from_host || self.source_profile_id.is_some()
+    }
 }
 
 #[derive(Serialize)]
@@ -117,6 +143,7 @@ impl SavedForwards {
         if entries.iter().enumerate().any(|(index, entry)| {
             uuid::Uuid::parse_str(&entry.id).is_err()
                 || uuid::Uuid::parse_str(&entry.profile_id).is_err()
+                || !entry.valid_source()
                 || entry.from_port == 0
                 || entry.to_port == 0
                 || entries[..index].iter().any(|other| other.id == entry.id)
@@ -195,8 +222,17 @@ pub async fn ssh_forward_start(
     from_host: bool,
     from_port: u16,
     to_port: u16,
+    source_profile_id: Option<String>,
 ) -> Result<ForwardInfo, String> {
-    start(&service, profile_id, from_host, from_port, to_port).await
+    start(
+        &service,
+        profile_id,
+        from_host,
+        from_port,
+        to_port,
+        source_profile_id,
+    )
+    .await
 }
 
 async fn start(
@@ -205,42 +241,44 @@ async fn start(
     from_host: bool,
     from_port: u16,
     to_port: u16,
+    source_profile_id: Option<String>,
 ) -> Result<ForwardInfo, String> {
     if from_port == 0 || to_port == 0 {
         return Err("Ports must be between 1 and 65535.".into());
+    }
+    let mut info = ForwardInfo {
+        id: uuid::Uuid::new_v4().to_string(),
+        profile_id,
+        from_host,
+        from_port,
+        to_port,
+        source_profile_id,
+    };
+    if !info.valid_source() {
+        return Err("Choose two different machines.".into());
     }
     let mut runtime = service.runtime.lock().await;
     if runtime.shutting_down {
         return Err("VPS Pilot is closing.".into());
     }
     let (mut entries, original) = runtime.saved_forwards.read()?;
-    let info = if let Some(info) = entries.iter().find(|info| {
-        info.profile_id == profile_id
-            && info.from_host == from_host
-            && info.from_port == from_port
-            && info.to_port == to_port
+    if let Some(saved) = entries.iter().find(|saved| {
+        saved.profile_id == info.profile_id
+            && saved.from_host == info.from_host
+            && saved.source_profile_id == info.source_profile_id
+            && saved.from_port == info.from_port
+            && saved.to_port == info.to_port
     }) {
-        info.clone()
+        info.id = saved.id.clone();
     } else {
-        let info = ForwardInfo {
-            id: uuid::Uuid::new_v4().to_string(),
-            profile_id,
-            from_host,
-            from_port,
-            to_port,
-        };
-        if !runtime
-            .connections
-            .get(&info.profile_id)
-            .is_some_and(|h| !h.is_closed())
-        {
-            return Err("Connect to the VPS first.".into());
+        connected_handle(&runtime, &info.profile_id)?;
+        if let Some(source) = &info.source_profile_id {
+            connected_handle(&runtime, source)?;
         }
         entries.push(info.clone());
         runtime.saved_forwards.commit(entries, original)?;
-        info
-    };
-    activate(&mut runtime, &info).await?;
+    }
+    activate(&mut runtime, &info, &service.runtime).await?;
     Ok(info)
 }
 
@@ -256,7 +294,7 @@ async fn resume(service: &SshService, id: String) -> Result<(), String> {
         .iter()
         .find(|info| info.id == id)
         .ok_or("Saved port forward no longer exists.")?;
-    activate(&mut runtime, info).await
+    activate(&mut runtime, info, &service.runtime).await
 }
 
 fn prune(runtime: &mut Runtime) {
@@ -276,7 +314,23 @@ fn prune(runtime: &mut Runtime) {
     });
 }
 
-async fn activate(runtime: &mut Runtime, info: &ForwardInfo) -> Result<(), String> {
+fn connected_handle(
+    runtime: &Runtime,
+    profile: &str,
+) -> Result<Arc<client::Handle<Client>>, String> {
+    runtime
+        .connections
+        .get(profile)
+        .filter(|handle| !handle.is_closed())
+        .cloned()
+        .ok_or_else(|| "Connect to the selected machines first.".into())
+}
+
+async fn activate(
+    runtime: &mut Runtime,
+    info: &ForwardInfo,
+    shared: &Arc<tokio::sync::Mutex<Runtime>>,
+) -> Result<(), String> {
     if runtime.shutting_down {
         return Err("VPS Pilot is closing.".into());
     }
@@ -286,22 +340,23 @@ async fn activate(runtime: &mut Runtime, info: &ForwardInfo) -> Result<(), Strin
     }
     let ForwardInfo {
         profile_id,
-        from_host,
         from_port,
         to_port,
         ..
-    } = info.clone();
-    let handle = runtime
-        .connections
-        .get(&profile_id)
-        .filter(|h| !h.is_closed())
-        .cloned()
-        .ok_or("Connect to the VPS first.")?;
+    } = info;
+    let (from_port, to_port) = (*from_port, *to_port);
+    let handle = connected_handle(runtime, profile_id)?;
+    let source = info
+        .source_profile_id
+        .as_deref()
+        .map(|id| connected_handle(runtime, id))
+        .transpose()?;
     let (stop, receiver) = watch::channel(false);
-    let listener = if from_host {
+    let monitor = receiver.clone();
+    let listener = if info.listens_remotely() {
         let remote = runtime
             .remote_forwards
-            .get(&profile_id)
+            .get(profile_id)
             .ok_or("SSH connection is unavailable.")?;
         if remote
             .0
@@ -315,6 +370,7 @@ async fn activate(runtime: &mut Runtime, info: &ForwardInfo) -> Result<(), Strin
             to_port.into(),
             RemoteForward {
                 target: from_port,
+                source: source.clone(),
                 stop: receiver,
                 clients: JoinSet::new(),
             },
@@ -352,7 +408,51 @@ async fn activate(runtime: &mut Runtime, info: &ForwardInfo) -> Result<(), Strin
             listener,
         },
     );
+    if let Some(source) = source {
+        tokio::spawn(watch_source(
+            Arc::downgrade(shared),
+            info.id.clone(),
+            source,
+            monitor,
+        ));
+    }
     Ok(())
+}
+
+async fn watch_source(
+    runtime: std::sync::Weak<tokio::sync::Mutex<Runtime>>,
+    id: String,
+    source: Arc<client::Handle<Client>>,
+    mut stop: watch::Receiver<bool>,
+) {
+    loop {
+        tokio::select! {
+            _ = stop.changed() => return,
+            _ = sleep(Duration::from_secs(1)) => {}
+        }
+        if source.is_closed() {
+            let Some(runtime) = runtime.upgrade() else {
+                return;
+            };
+            let mut runtime = runtime.lock().await;
+            if stop.has_changed().is_err() || stop_active(&mut runtime, &id).await.is_ok() {
+                return;
+            }
+        }
+    }
+}
+
+pub(super) async fn stop_source_forwards(runtime: &mut Runtime, profile: &str) {
+    let ids: Vec<_> = runtime
+        .forwards
+        .values()
+        .filter(|forward| forward.info.source_profile_id.as_deref() == Some(profile))
+        .map(|forward| forward.info.id.clone())
+        .collect();
+    for id in ids {
+        // A failed cancellation can be retried by the source watcher after disconnect.
+        let _ = stop_active(runtime, &id).await;
+    }
 }
 
 #[tauri::command]
@@ -389,7 +489,7 @@ async fn stop_active(runtime: &mut Runtime, id: &str) -> Result<(), String> {
     let Some(info) = runtime.forwards.get(id).map(|forward| forward.info.clone()) else {
         return Ok(());
     };
-    if info.from_host {
+    if info.listens_remotely() {
         if let Some(handle) = runtime
             .connections
             .get(&info.profile_id)
@@ -449,7 +549,7 @@ pub(super) async fn close_connection(
             if let Some(listener) = listener {
                 let _ = listener.await;
             }
-            if info.from_host {
+            if info.listens_remotely() {
                 if let Some(remote) = remote {
                     remote.close(info.to_port).await;
                 }
@@ -688,7 +788,7 @@ mod tests {
             Arc::new(super::super::client_config()),
             (LOOPBACK, ssh_port),
             Client {
-                expected: Some(expected),
+                expected: Some(expected.clone()),
                 observed: Default::default(),
                 remote_forwards: remote_forwards.clone(),
             },
@@ -740,7 +840,8 @@ mod tests {
                 profile_id.clone(),
                 from_host,
                 source_port,
-                destination_port
+                destination_port,
+                None,
             )
             .await
             .is_err());
@@ -751,6 +852,7 @@ mod tests {
                 from_host,
                 source_port,
                 destination_port,
+                None,
             )
             .await
             .unwrap();
@@ -814,14 +916,92 @@ mod tests {
                 drop(released);
             }
         }
+        let source_id = uuid::Uuid::new_v4().to_string();
+        let mut source = client::connect(
+            Arc::new(super::super::client_config()),
+            (LOOPBACK, ssh_port),
+            Client {
+                expected: Some(expected),
+                observed: Default::default(),
+                remote_forwards: Default::default(),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(source
+            .authenticate_password("test", "test")
+            .await
+            .unwrap()
+            .success());
+        let source = Arc::new(source);
+        service
+            .runtime
+            .lock()
+            .await
+            .connections
+            .insert(source_id.clone(), source.clone());
+        let reservation = reserve_destination().await;
+        let relay_port = reservation.local_addr().unwrap().port();
+        drop(reservation);
+        let relay = start(
+            &service,
+            profile_id.clone(),
+            false,
+            source_port,
+            relay_port,
+            Some(source_id.clone()),
+        )
+        .await
+        .unwrap();
+        let mut socket = TcpStream::connect((LOOPBACK, relay_port)).await.unwrap();
+        socket.write_all(b"both").await.unwrap();
+        let mut echoed = [0; 4];
+        timeout(Duration::from_secs(5), socket.read_exact(&mut echoed))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&echoed, b"both");
+        stop(&service, relay.id.clone()).await.unwrap();
+        drop(TcpListener::bind((LOOPBACK, relay_port)).await.unwrap());
+        resume(&service, relay.id.clone()).await.unwrap();
+        source
+            .disconnect(Disconnect::ByApplication, "Source lost", "")
+            .await
+            .unwrap();
+        timeout(Duration::from_secs(5), async {
+            loop {
+                if !list(&service)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|row| row.info.id == relay.id && row.active)
+                {
+                    break;
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        drop(TcpListener::bind((LOOPBACK, relay_port)).await.unwrap());
+        assert!(resume(&service, relay.id.clone()).await.is_err());
+        delete(&service, relay.id).await.unwrap();
+
         // Exercise the same cleanup used when the desktop app exits, with
         // both directions active and an actual TCP connection to each.
         let reservation = reserve_destination().await;
         let local_port = reservation.local_addr().unwrap().port();
         drop(reservation);
-        let local = start(&service, profile_id.clone(), false, source_port, local_port)
-            .await
-            .unwrap();
+        let local = start(
+            &service,
+            profile_id.clone(),
+            false,
+            source_port,
+            local_port,
+            None,
+        )
+        .await
+        .unwrap();
         let mut local_socket = TcpStream::connect((LOOPBACK, local_port)).await.unwrap();
         local_socket.write_all(b"exit").await.unwrap();
         let mut buffer = [0; 4];

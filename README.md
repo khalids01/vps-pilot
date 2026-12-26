@@ -19,14 +19,19 @@ resolve to the latest published version; the page does not call the GitHub API.
 
 | Platform | Downloads |
 | --- | --- |
-| Linux x64 | [DEB](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-linux-x64.deb) · [AppImage](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-linux-x64.AppImage) · [RPM](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-linux-x64.rpm) |
-<!--
-| Windows x64 | [Installer](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-windows-x64-setup.exe) · [MSI](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-windows-x64.msi) |
-| macOS | [Apple Silicon](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-macos-apple-silicon.dmg) · [Intel](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-macos-intel.dmg) |
--->
+| Linux x64 (tested) | [DEB](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-linux-x64.deb) · [AppImage](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-linux-x64.AppImage) · [RPM](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-linux-x64.rpm) |
+| Windows x64 (preview) | [Installer](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-windows-x64-setup.exe) · [MSI](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-windows-x64.msi) |
+| macOS (preview) | [Apple Silicon](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-macos-apple-silicon.dmg) · [Intel](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-macos-intel.dmg) |
 
 All releases include `SHA256SUMS.txt` and immutable versioned assets.
-Current desktop builds are published for Linux x64.
+Linux x64 is the tested desktop platform. Windows x64 and macOS (Apple
+Silicon and Intel) are preview builds without maintainer runtime testing.
+Windows installers are unsigned. macOS builds are ad-hoc signed and have no
+Apple notarization.
+
+Use Linux for the tested experience, try the preview for your OS, or
+[fork the project](https://github.com/khalids01/vps-pilot/fork) and
+[build it locally](#development).
 
 ## What it does
 
@@ -98,8 +103,7 @@ for the full matrix.
 
 ## Development
 
-Prerequisites: Bun, Rust, and Tauri 2 platform dependencies (WebKitGTK 4.1 and
-build tools on Linux).
+Install Bun, Rust, and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your desktop OS. Clone the repository or your fork, then run these commands from the checkout.
 
 ```sh
 bun install --frozen-lockfile
