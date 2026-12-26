@@ -5,19 +5,26 @@ for (const metadata of ["stale", "unavailable"]) {
     await page.route("**/downloads.json", route => metadata === "unavailable" ? route.abort() : route.fulfill({json:{tag_name:"v0.1.0",assets:[{name:"VPS-Pilot-linux-x64.deb",browser_download_url:"https://example.com/old.deb"}]}}));
     await page.goto("/website/");
     const links = page.locator("#downloads .download-button");
-    await expect(links).toHaveCount(3);
+    await expect(links).toHaveCount(7);
     for (const link of await links.all()) await expect(link).toHaveAttribute("href",metadata === "unavailable" ? "https://github.com/khalids01/vps-pilot/releases" : "https://github.com/khalids01/vps-pilot/releases/tag/v0.1.0");
     await expect(page.locator(".version")).toHaveText(metadata === "unavailable" ? "Release unavailable" : "v0.1.0");
     await expect(page.locator('a[href*="example.com"]')).toHaveCount(0);
   });
 }
 
-test("all supported installers match the displayed published version",async({page})=>{
+test("all supported installers include the displayed app version in their filenames", async ({ page }) => {
+  const tag = "v0.3.6-build.64";
+  const names = [
+    "VPS.Pilot_0.3.6_amd64.AppImage", "VPS.Pilot_0.3.6_amd64.deb",
+    "VPS.Pilot-0.3.6-1.x86_64.rpm", "VPS.Pilot_0.3.6_aarch64.dmg",
+    "VPS.Pilot_0.3.6_x64.dmg", "VPS.Pilot_0.3.6_x64-setup.exe", "VPS.Pilot_0.3.6_x64_en-US.msi",
+  ];
+  const base = `https://github.com/khalids01/vps-pilot/releases/download/${tag}`;
+  const assets = names.map((name) => ({ name, browser_download_url: `${base}/${name}` }));
+  await page.route("**/downloads.json", (route) => route.fulfill({ json: { tag_name: tag, assets } }));
   await page.goto("/website/");
-  const names=["VPS-Pilot-linux-x64.deb","VPS-Pilot-linux-x64.AppImage","VPS-Pilot-linux-x64.rpm"];
-  await expect(page.locator(".version")).toHaveText(/v\d+\.\d+\.\d+/);
-  const tag = await page.locator(".version").textContent();
-  for(const name of names)await expect(page.locator('#downloads a[href$="/'+name+'"]')).toHaveAttribute("href", `https://github.com/khalids01/vps-pilot/releases/download/${tag}/${name}`);
+  await expect(page.locator(".version")).toHaveText("v0.3.6");
+  for (const name of names) await expect(page.locator(`#downloads a[href$="/${name}"]`)).toHaveAttribute("href", `${base}/${name}`);
 });
 
 test("landing page uses generated local app screenshots and a single clear hero",async({page})=>{

@@ -5656,9 +5656,8 @@ test("one forwarding source can start multiple independent destinations", async 
   const start = page.getByRole("button", { name: "Start Forwarding" });
   await second.click();
   await expect(page.locator('[data-slot="select-content"][data-open]').getByRole("option", { name: "Fixture Alpha", exact: true })).toHaveAttribute("aria-disabled", "true");
-  await page.locator('[data-slot="select-content"][data-open]').getByRole("option", { name: "Host", exact: true }).click();
+  await expect(page.locator('[data-slot="select-content"][data-open]').getByRole("option", { name: "Host", exact: true })).toBeDisabled();
   await expect(start).toBeDisabled();
-  await second.click();
   await page.locator('[data-slot="select-content"][data-open]').getByRole("option", { name: "Fixture Beta", exact: true }).click();
   await page.getByLabel("To Port 2", { exact: true }).fill("9000");
   await start.click();

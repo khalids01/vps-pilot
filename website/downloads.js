@@ -7,9 +7,9 @@ const platforms = [
     description:
       "A portable AppImage or native packages for Debian, Ubuntu, Fedora and RHEL. x64 desktops.",
     formats: [
-      ["AppImage", "VPS-Pilot-linux-x64.AppImage"],
-      ["Debian / Ubuntu", "VPS-Pilot-linux-x64.deb"],
-      ["Fedora / RHEL", "VPS-Pilot-linux-x64.rpm"],
+      ["AppImage", "VPS.Pilot_{version}_amd64.AppImage"],
+      ["Debian / Ubuntu", "VPS.Pilot_{version}_amd64.deb"],
+      ["Fedora / RHEL", "VPS.Pilot-{version}-1.x86_64.rpm"],
     ],
   },
   {
@@ -20,8 +20,8 @@ const platforms = [
       "Native builds for Apple Silicon and Intel Macs. Choose the architecture of your Mac.",
     note: "Ad-hoc signed. No Apple notarization.",
     formats: [
-      ["Apple Silicon", "VPS-Pilot-macos-apple-silicon.dmg"],
-      ["Intel", "VPS-Pilot-macos-intel.dmg"],
+      ["Apple Silicon", "VPS.Pilot_{version}_aarch64.dmg"],
+      ["Intel", "VPS.Pilot_{version}_x64.dmg"],
     ],
   },
   {
@@ -32,8 +32,8 @@ const platforms = [
       "A standard setup executable or Windows Installer package. Both for 64-bit Windows.",
     note: "Unsigned installers may show a publisher warning.",
     formats: [
-      ["Setup .exe", "VPS-Pilot-windows-x64-setup.exe"],
-      ["Installer .msi", "VPS-Pilot-windows-x64.msi"],
+      ["Setup .exe", "VPS.Pilot_{version}_x64-setup.exe"],
+      ["Installer .msi", "VPS.Pilot_{version}_x64_en-US.msi"],
     ],
   },
 ];
@@ -50,11 +50,12 @@ function render(release) {
     /^v?\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(release.tag_name) &&
     Array.isArray(release.assets);
   const tag = valid ? release.tag_name : null;
+  const version = tag?.replace(/^v/, "").replace(/-build\.\d+$/, "");
   const releaseUrl = tag
     ? `${repository}/releases/tag/${encodeURIComponent(tag)}`
     : `${repository}/releases`;
   for (const node of document.querySelectorAll("[data-version]"))
-    node.textContent = tag || "Release unavailable";
+    node.textContent = version ? `v${version}` : "Release unavailable";
   document.querySelector("#release-status").textContent = tag
     ? `${tag} · Latest published release`
     : "Release information is unavailable. Find installers on GitHub Releases.";
@@ -63,6 +64,7 @@ function render(release) {
   downloads.replaceChildren();
   for (const platform of platforms) {
     const card = element("article", "", "download-card");
+    card.id = `download-${platform.name.toLowerCase()}`;
     const top = element("div", "", "platform-top");
     top.append(
       element("span", platform.icon, "platform-icon"),
@@ -74,7 +76,8 @@ function render(release) {
       element("p", platform.description),
     );
     const list = element("ul", "");
-    for (const [label, name] of platform.formats) {
+    for (const [label, filename] of platform.formats) {
+      const name = filename.replace("{version}", version ?? "");
       // Resolve only assets on this exact release, never a moving /latest link.
       const asset =
         valid &&

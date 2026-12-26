@@ -14,14 +14,14 @@ action stays visible.
 the published version and platform installers. The static page deploys on every
 main push and after release publication; its version and links share one release snapshot.
 
-Installers are published with every complete GitHub Release. These links always
-resolve to the latest published version; the page does not call the GitHub API.
+Installers are published with every complete GitHub release. Use the download
+page to get the installer filename that matches the displayed app version.
 
 | Platform | Downloads |
 | --- | --- |
-| Linux x64 (tested) | [DEB](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-linux-x64.deb) · [AppImage](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-linux-x64.AppImage) · [RPM](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-linux-x64.rpm) |
-| Windows x64 (preview) | [Installer](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-windows-x64-setup.exe) · [MSI](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-windows-x64.msi) |
-| macOS (preview) | [Apple Silicon](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-macos-apple-silicon.dmg) · [Intel](https://github.com/khalids01/vps-pilot/releases/latest/download/VPS-Pilot-macos-intel.dmg) |
+| Linux x64 (tested) | [DEB, AppImage, and RPM](https://khalids01.github.io/vps-pilot/#download-linux) |
+| Windows x64 (preview) | [Setup EXE and MSI](https://khalids01.github.io/vps-pilot/#download-windows) |
+| macOS (preview) | [Apple Silicon and Intel DMGs](https://khalids01.github.io/vps-pilot/#download-macos) |
 
 All releases include `SHA256SUMS.txt` and immutable versioned assets.
 Linux x64 is the tested desktop platform. Windows x64 and macOS (Apple
@@ -143,8 +143,8 @@ python3 -m http.server 4174 --directory website
 ```
 
 Set repository **Settings → Pages → Source** to **GitHub Actions**. The live
-domain is <https://vpspilot.skycanvasstudio.com/>. The site uses permanent
-latest-release installer URLs and does not fetch download metadata in the
+domain is <https://vpspilot.skycanvasstudio.com/>. The site uses versioned
+installer filenames from the published release and does not fetch download metadata in the
 visitor's browser.
 
 `.github/workflows/screenshots.yml` refreshes the product screenshots on relevant

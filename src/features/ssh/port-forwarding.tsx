@@ -92,10 +92,12 @@ export function PortForwarding({
   const selectable = (id: string) =>
     id === host || connected.some((profile) => profile.id === id);
   const sameMachine = destinations.some(({ machine }) => machine === from);
+  const selectedDestinations = destinations
+    .map(({ machine }) => machine)
+    .filter(Boolean);
   const duplicateDestination =
-    new Set(
-      destinations.map(({ machine, port }) => `${machine}:${Number(port)}`),
-    ).size !== destinations.length;
+    new Set(selectedDestinations).size !== selectedDestinations.length;
+  const destinationLimit = connected.length + (selectable(from) ? 0 : 1);
   const ready =
     desktopAvailable &&
     selectable(from) &&
@@ -294,7 +296,12 @@ export function PortForwarding({
                             (value) =>
                               updateDestination(id, { machine: value }),
                             machineId,
-                            [from],
+                            [
+                              from,
+                              ...destinations
+                                .filter((row) => row.id !== id)
+                                .map((row) => row.machine),
+                            ],
                           )}
                         </div>
                         {destinations.length > 1 && (
@@ -339,7 +346,7 @@ export function PortForwarding({
               <Button
                 type="button"
                 variant="outline"
-                disabled={busy}
+                disabled={busy || destinations.length >= destinationLimit}
                 onClick={() =>
                   setDestinations((rows) => [
                     ...rows,
@@ -361,7 +368,7 @@ export function PortForwarding({
               : sameMachine
                 ? "Choose a destination different from the source."
                 : duplicateDestination
-                  ? "Use a different machine or port for each destination."
+                  ? "Choose a different machine for each destination."
                   : "The service will be accessible at 127.0.0.1 on each destination."}
           </p>
           <Button type="submit" size="lg" disabled={!ready || busy}>
