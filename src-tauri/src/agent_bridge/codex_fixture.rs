@@ -66,6 +66,18 @@ pub(crate) async fn verify(ssh: SshService, profile: crate::ssh::store::Profile)
                 std::fs::write(dir.path().join("fixture-unlocked"), b"").unwrap();
                 unlocked = true;
             }
+            if approved
+                && dir.path().join("relock-fixture").exists()
+                && !dir.path().join("fixture-relocked").exists()
+            {
+                authority.security.lock();
+                let mut state = bridge.status().await;
+                while state.review.is_some() {
+                    tokio::time::sleep(Duration::from_millis(15)).await;
+                    state = bridge.status().await;
+                }
+                std::fs::write(dir.path().join("fixture-relocked"), b"").unwrap();
+            }
             if unlocked && !approved {
                 let state = bridge.0.lock().await;
                 let running = state.as_ref().unwrap();

@@ -1,6 +1,6 @@
 use pilot_contract::{
     framing::{read_frame, write_frame},
-    local::{Executable, DIRECTORY, SOCKET},
+    local::{idle_socket_usable, Executable, DIRECTORY, SOCKET},
     Error, Handshake, ListArgs, ListResult, Operation, Outcome, OverviewArgs, OverviewResult,
     Reply, Request, MAX_REPLY_BYTES, MAX_REQUEST_BYTES, VERSION,
 };
@@ -87,8 +87,8 @@ impl Companion {
         let mut session = self.session.try_lock().map_err(|_| Error::Busy)?;
         // A dropped MCP call drops its owned socket and revokes the native grant.
         let mut socket = match session.take() {
-            Some(socket) => socket,
-            None => connect().await?,
+            Some(socket) if idle_socket_usable(&socket) => socket,
+            _ => connect().await?,
         };
         write_frame(&mut socket, &bytes, MAX_REQUEST_BYTES)
             .await

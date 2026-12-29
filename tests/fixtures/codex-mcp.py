@@ -78,6 +78,12 @@ def main():
         "CODEX_HOME": str(codex_home),
         "XDG_RUNTIME_DIR": str(root / "runtime"),
     }
+    def wait_for_marker(name):
+        deadline = time.monotonic() + 5
+        while not (root / name).exists():
+            assert time.monotonic() < deadline, f"fixture marker missing: {name}"
+            time.sleep(0.02)
+
     client = Codex(env, root)
     try:
         client.request("initialize", {
@@ -109,10 +115,7 @@ def main():
 
         error(call("servers_list", {}), "APP_LOCKED")
         (root / "unlock-fixture").touch()
-        deadline = time.monotonic() + 5
-        while not (root / "fixture-unlocked").exists():
-            assert time.monotonic() < deadline, "fixture did not unlock"
-            time.sleep(0.02)
+        wait_for_marker("fixture-unlocked")
         # This request is intentionally first after unlock and triggers fresh approval.
         listed = call("servers_list", {"alias": "fixture"})
         server = listed["structuredContent"]["servers"][0]
@@ -124,6 +127,9 @@ def main():
         malformed = call("server_overview", {"server_id": "known-fixture-id", "field_canary_secret": True})
         error(malformed, "INVALID_REQUEST")
         assert "field_canary_secret" not in json.dumps(malformed)
+        (root / "relock-fixture").touch()
+        wait_for_marker("fixture-relocked")
+        error(call("server_overview", {"server_id": "known-fixture-id"}), "APP_LOCKED")
     finally:
         client.close()
 

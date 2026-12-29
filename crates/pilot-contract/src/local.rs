@@ -74,6 +74,12 @@ impl Executable {
     }
 }
 
+/// An idle request/reply connection should have neither pending data nor EOF.
+pub fn idle_socket_usable(socket: &impl AsFd) -> bool {
+    let mut descriptor = [PollFd::new(socket.as_fd(), PollFlags::POLLIN)];
+    matches!(poll(&mut descriptor, PollTimeout::ZERO), Ok(0))
+}
+
 pub struct Peer {
     pub pid: i32,
     fd: OwnedFd,
