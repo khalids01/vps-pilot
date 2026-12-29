@@ -1,5 +1,6 @@
 //! Versioned private messages shared by VPS Pilot and its stdio companion.
 use serde::{Deserialize, Serialize};
+pub mod framing;
 
 pub const VERSION: u16 = 1;
 pub const MAX_REQUEST_BYTES: usize = 8 * 1024;

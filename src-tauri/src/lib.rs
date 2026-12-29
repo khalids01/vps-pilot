@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+mod agent_bridge;
 mod database;
 mod security;
 mod setup_keys;
