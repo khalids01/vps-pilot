@@ -115,6 +115,7 @@ struct Runtime {
 pub struct SshService {
     // Service mutations stay gated; reviewed SFTP application-file writes have a separate policy.
     changes_enabled: bool,
+    agent_probe_slots: agent_reads::ProbeSlots,
     configuration: configuration::State,
     files: files::State,
     docker_manager: docker::manager::State,
@@ -145,6 +146,7 @@ impl SshService {
     pub fn new(path: PathBuf) -> Self {
         Self {
             changes_enabled: false,
+            agent_probe_slots: Default::default(),
             configuration: configuration::State::default(),
             files: files::State::default(),
             docker_manager: docker::manager::State::default(),

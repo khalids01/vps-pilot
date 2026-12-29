@@ -7,6 +7,7 @@ use pilot_contract::{
 use rmcp::{
     handler::server::{common::schema_for_type, wrapper::Parameters},
     model::{CallToolResult, ContentBlock},
+    service::{RequestContext, RoleServer},
     tool, tool_router,
     transport::stdio,
     ServiceExt,
@@ -22,18 +23,38 @@ struct Companion {
 
 #[tool_router(server_handler)]
 impl Companion {
-    #[tool(description = "List approved VPS Pilot servers. Use an exact display alias where known and use the returned opaque server ID for reads.", output_schema = schema_for_type::<ListResult>(), annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true))]
-    async fn servers_list(&self, Parameters(args): Parameters<ListArgs>) -> CallToolResult {
-        match self.request(Operation::ServersList(args)).await {
+    #[tool(description = "List approved VPS Pilot servers. Use an exact display alias where known and use the returned opaque server ID for reads.", input_schema = schema_for_type::<ListArgs>(), output_schema = schema_for_type::<ListResult>(), annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true))]
+    async fn servers_list(
+        &self,
+        Parameters(args): Parameters<serde_json::Value>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let Ok(args) = serde_json::from_value::<ListArgs>(args) else {
+            return failure(Error::InvalidRequest);
+        };
+        match self
+            .cancellable_request(Operation::ServersList(args), context)
+            .await
+        {
             Ok(Outcome::ServersList(result)) => structured(result),
             Ok(Outcome::Error(error)) | Err(error) => failure(error),
             _ => failure(Error::UpdateRequired),
         }
     }
 
-    #[tool(description = "Read root filesystem capacity and memory for one approved server ID. Defaults to both fields. Each field reports its measurement age in seconds.", output_schema = schema_for_type::<OverviewResult>(), annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true))]
-    async fn server_overview(&self, Parameters(args): Parameters<OverviewArgs>) -> CallToolResult {
-        match self.request(Operation::ServerOverview(args)).await {
+    #[tool(description = "Read root filesystem capacity and memory for one approved server ID. Defaults to both fields. Each field reports its measurement age in seconds.", input_schema = schema_for_type::<OverviewArgs>(), output_schema = schema_for_type::<OverviewResult>(), annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true))]
+    async fn server_overview(
+        &self,
+        Parameters(args): Parameters<serde_json::Value>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let Ok(args) = serde_json::from_value::<OverviewArgs>(args) else {
+            return failure(Error::InvalidRequest);
+        };
+        match self
+            .cancellable_request(Operation::ServerOverview(args), context)
+            .await
+        {
             Ok(Outcome::ServerOverview(result)) => structured(result),
             Ok(Outcome::Error(error)) | Err(error) => failure(error),
             _ => failure(Error::UpdateRequired),
@@ -42,6 +63,18 @@ impl Companion {
 }
 
 impl Companion {
+    async fn cancellable_request(
+        &self,
+        operation: Operation,
+        context: RequestContext<RoleServer>,
+    ) -> Result<Outcome, Error> {
+        tokio::select! {
+            biased;
+            _ = context.ct.cancelled() => Err(Error::Cancelled),
+            result = self.request(operation) => result,
+        }
+    }
+
     async fn request(&self, operation: Operation) -> Result<Outcome, Error> {
         let request = Request {
             v: VERSION,
@@ -147,6 +180,7 @@ fn failure(error: Error) -> CallToolResult {
         Error::Unsupported => "The read is unsupported on this server.",
         Error::Busy => "A local MCP request or session is already active.",
         Error::Timeout => "The local MCP request timed out.",
+        Error::Cancelled => "The local MCP request was cancelled.",
     };
     CallToolResult::error(vec![ContentBlock::text(format!(
         "{}: {message}",

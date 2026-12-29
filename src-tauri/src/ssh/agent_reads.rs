@@ -13,6 +13,40 @@ use tokio::sync::oneshot;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(6);
 const MAX_PROBE_OUTPUT: usize = 1024;
 
+#[derive(Default)]
+pub(super) struct ProbeSlots(Arc<Mutex<std::collections::HashSet<String>>>);
+
+struct ProbeLease {
+    slots: Arc<Mutex<std::collections::HashSet<String>>>,
+    profile_id: String,
+}
+
+impl ProbeSlots {
+    #[cfg(test)]
+    pub(super) fn idle(&self) -> bool {
+        self.0.lock().unwrap().is_empty()
+    }
+
+    fn acquire(&self, profile_id: &str) -> Result<ProbeLease, Error> {
+        let mut active = self.0.lock().map_err(|_| Error::AppUnavailable)?;
+        if active.len() >= 4 || !active.insert(profile_id.into()) {
+            return Err(Error::Busy);
+        }
+        Ok(ProbeLease {
+            slots: self.0.clone(),
+            profile_id: profile_id.into(),
+        })
+    }
+}
+
+impl Drop for ProbeLease {
+    fn drop(&mut self) {
+        if let Ok(mut active) = self.slots.lock() {
+            active.remove(&self.profile_id);
+        }
+    }
+}
+
 pub(super) fn overview_command(root: bool, memory: bool) -> String {
     let script = include_str!("overview_probe.py").replace('\'', "'\\''");
     format!(
@@ -98,6 +132,7 @@ async fn collect_probe(
 }
 
 async fn probe(
+    lease: ProbeLease,
     handle: Arc<client::Handle<Client>>,
     root: bool,
     memory: bool,
@@ -107,6 +142,7 @@ async fn probe(
     // Finish a pending channel open before handling caller cancellation so a
     // late-confirmed channel can be closed without executing the probe.
     tokio::spawn(async move {
+        let _lease = lease;
         let opening = timeout(NETWORK_TIMEOUT, handle.channel_open_session()).await;
         let mut channel = match opening {
             Ok(Ok(channel)) => channel,
@@ -285,6 +321,7 @@ impl SshService {
                 let probe_deadline =
                     deadline - deadline.saturating_duration_since(tokio::time::Instant::now()) / 10;
                 match probe(
+                    self.agent_probe_slots.acquire(&pinned.profile_id)?,
                     Arc::clone(&pinned.handle),
                     need_root,
                     need_memory,
@@ -424,6 +461,19 @@ mod tests {
             server_id: server_id.into(),
             alias: "staging".into(),
         }
+    }
+
+    #[test]
+    fn probe_quota_is_per_profile_and_released_on_drop() {
+        let slots = ProbeSlots::default();
+        let first = slots.acquire("first").unwrap();
+        assert!(matches!(slots.acquire("first"), Err(Error::Busy)));
+        let _second = slots.acquire("second").unwrap();
+        let _third = slots.acquire("third").unwrap();
+        let _fourth = slots.acquire("fourth").unwrap();
+        assert!(matches!(slots.acquire("fifth"), Err(Error::Busy)));
+        drop(first);
+        assert!(slots.acquire("fifth").is_ok());
     }
 
     #[tokio::test]

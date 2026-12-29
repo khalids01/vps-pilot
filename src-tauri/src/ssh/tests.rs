@@ -4040,6 +4040,13 @@ async fn approved_overview_reuses_monitor_and_bounds_probe() {
         fixture.commands.lock().unwrap().last().unwrap(),
         &agent_reads::overview_command(false, true)
     );
+    timeout(Duration::from_secs(1), async {
+        while !service.agent_probe_slots.idle() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
     let command_count = fixture.commands.lock().unwrap().len();
     let closed_count = fixture.channels_closed.load(Ordering::SeqCst);
     let mut cancelled = Box::pin(service.approved_server_overview(&approved, &args, budget));
@@ -4054,7 +4061,9 @@ async fn approved_overview_reuses_monitor_and_bounds_probe() {
     assert_eq!(fixture.commands.lock().unwrap().len(), command_count + 1);
     drop(cancelled);
     timeout(Duration::from_secs(1), async {
-        while fixture.channels_closed.load(Ordering::SeqCst) == closed_count {
+        while fixture.channels_closed.load(Ordering::SeqCst) == closed_count
+            || !service.agent_probe_slots.idle()
+        {
             tokio::task::yield_now().await;
         }
     })

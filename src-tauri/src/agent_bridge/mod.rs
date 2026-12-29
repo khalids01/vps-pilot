@@ -204,3 +204,54 @@ pub(crate) async fn mcp_review(
         .approve(id, scope, epoch)
         .map_err(|_| "The MCP review expired or was already decided.".into())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pilot_contract::{
+        local::{DIRECTORY, SOCKET},
+        Operation, Outcome,
+    };
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+
+    struct Unlocked;
+
+    impl Authority for Unlocked {
+        fn epoch(&self) -> Option<u64> {
+            Some(0)
+        }
+
+        async fn execute(&self, _: &session::Grant, _: Operation, _: Duration) -> Outcome {
+            panic!("unpaired client reached native dispatch")
+        }
+    }
+
+    #[tokio::test]
+    async fn default_off_and_disabling_closes_pending_peer_and_removes_socket() {
+        let bridge = Bridge::default();
+        let runtime = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(runtime.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let path = runtime.path().join(DIRECTORY).join(SOCKET);
+        assert!(!bridge.status().await.enabled);
+        assert!(!path.exists());
+        let current = Executable::open(&std::env::current_exe().unwrap()).unwrap();
+        bridge
+            .enable(runtime.path(), current, Arc::new(Unlocked))
+            .await
+            .unwrap();
+        let client = tokio::net::UnixStream::connect(&path).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while bridge.status().await.review.is_none() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        bridge.disable().await;
+        drop(client);
+        assert!(!bridge.status().await.enabled);
+        assert!(bridge.status().await.review.is_none());
+        assert!(!path.exists());
+    }
+}

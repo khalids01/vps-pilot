@@ -25,6 +25,7 @@ pub enum Error {
     Unsupported,
     Busy,
     Timeout,
+    Cancelled,
 }
 
 /// The server sends this after native review on the same live socket.
