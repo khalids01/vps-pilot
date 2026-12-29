@@ -1,6 +1,8 @@
 //! Versioned private messages shared by VPS Pilot and its stdio companion.
 use serde::{Deserialize, Serialize};
 pub mod framing;
+#[cfg(target_os = "linux")]
+pub mod local;
 
 pub const VERSION: u16 = 1;
 pub const MAX_REQUEST_BYTES: usize = 8 * 1024;
@@ -23,6 +25,14 @@ pub enum Error {
     Unsupported,
     Busy,
     Timeout,
+}
+
+/// The server sends this after native review on the same live socket.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Handshake {
+    pub v: u16,
+    pub error: Option<Error>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

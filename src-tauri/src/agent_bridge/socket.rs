@@ -5,8 +5,7 @@ use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt,
 use std::path::{Path, PathBuf};
 use tokio::net::{UnixListener, UnixStream};
 
-const DIRECTORY: &str = "com.skycanvasstudio.vps-pilot";
-const SOCKET: &str = "agent-v1.sock";
+use pilot_contract::local::{DIRECTORY, SOCKET};
 
 pub(super) struct Endpoint {
     pub listener: UnixListener,
@@ -113,14 +112,6 @@ impl Drop for Endpoint {
     }
 }
 
-pub(super) fn same_user(stream: &UnixStream) -> io::Result<i32> {
-    let peer = stream.peer_cred()?;
-    if peer.uid() != geteuid().as_raw() {
-        return Err(denied());
-    }
-    peer.pid().filter(|pid| *pid > 0).ok_or_else(denied)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -136,7 +127,10 @@ mod tests {
         assert!(Endpoint::bind(runtime.path()).await.is_err());
         let client = UnixStream::connect(&path).await.unwrap();
         let (peer, _) = endpoint.listener.accept().await.unwrap();
-        assert_eq!(same_user(&peer).unwrap() as u32, std::process::id());
+        assert_eq!(
+            peer.peer_cred().unwrap().pid().unwrap() as u32,
+            std::process::id()
+        );
         drop(client);
         drop(endpoint);
         assert!(!path.exists());

@@ -2936,6 +2936,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+ "memoffset",
 ]
 
 [[package]]
@@ -3590,6 +3591,7 @@ dependencies = [
 name = "pilot-contract"
 version = "0.1.0"
 dependencies = [
+ "nix 0.32.0",
  "serde",
  "serde_json",
  "tokio",
