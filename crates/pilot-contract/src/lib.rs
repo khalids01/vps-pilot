@@ -59,8 +59,11 @@ pub enum Operation {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ListArgs {
+    #[cfg_attr(feature = "schema", schemars(length(min = 1, max = 64)))]
     pub alias: Option<String>,
+    #[cfg_attr(feature = "schema", schemars(range(min = 1, max = 25)))]
     #[serde(default = "default_limit")]
     pub limit: u8,
 }
@@ -71,14 +74,22 @@ fn default_limit() -> u8 {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct OverviewArgs {
+    #[cfg_attr(
+        feature = "schema",
+        schemars(length(min = 1, max = 96), regex(pattern = "^[A-Za-z0-9_-]+$"))
+    )]
     pub server_id: String,
+    #[cfg_attr(feature = "schema", schemars(length(min = 1, max = 2)))]
     pub fields: Option<Vec<Field>>,
+    #[cfg_attr(feature = "schema", schemars(range(max = 120)))]
     pub max_age_s: Option<u8>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum Field {
     Root,
     Memory,
@@ -154,6 +165,7 @@ pub enum Outcome {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ListResult {
     pub servers: Vec<Server>,
     pub truncated: bool,
@@ -161,6 +173,7 @@ pub struct ListResult {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Server {
     pub server_id: String,
     pub alias: String,
@@ -169,6 +182,7 @@ pub struct Server {
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum Status {
     Connected,
     Connecting,
@@ -178,6 +192,7 @@ pub enum Status {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct OverviewResult {
     pub server_id: String,
     // UTC Unix seconds of the latest included measurement.
@@ -193,6 +208,7 @@ pub struct OverviewResult {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum Source {
     Cache,
     Live,
@@ -201,6 +217,7 @@ pub enum Source {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Capacity {
     pub total_bytes: u64,
     pub available_bytes: u64,
@@ -209,6 +226,7 @@ pub struct Capacity {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MissingField {
     pub field: Field,
     pub reason: MissingReason,
@@ -216,6 +234,7 @@ pub struct MissingField {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum MissingReason {
     Stale,
     Unavailable,
