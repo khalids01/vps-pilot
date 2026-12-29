@@ -1,4 +1,6 @@
 //! Private, explicitly enabled local MCP transport.
+#[cfg(test)]
+pub(crate) mod codex_fixture;
 mod dispatch;
 mod session;
 mod socket;

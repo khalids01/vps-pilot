@@ -1,0 +1,140 @@
+"""Drive the local Codex MCP client over app-server stdio, without a model call."""
+import json
+import os
+from pathlib import Path
+from queue import Queue
+import subprocess
+import sys
+from threading import Thread
+import time
+
+
+class Codex:
+    def __init__(self, env, cwd):
+        self.responses = Queue()
+        self.process = subprocess.Popen(
+            ["codex", "app-server", "--listen", "stdio://"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, env=env, cwd=cwd,
+        )
+        Thread(target=self.read, daemon=True).start()
+        self.sequence = 0
+
+    def read(self):
+        try:
+            for line in self.process.stdout:
+                self.responses.put(json.loads(line))
+        finally:
+            self.responses.put(None)
+
+    def send(self, method, params, request_id=None):
+        message = {"method": method, "params": params}
+        if request_id is not None:
+            message["id"] = request_id
+        self.process.stdin.write(json.dumps(message) + "\n")
+        self.process.stdin.flush()
+
+    def request(self, method, params):
+        self.sequence += 1
+        self.send(method, params, self.sequence)
+        while True:
+            message = self.responses.get(timeout=75)
+            if message is None:
+                raise AssertionError(f"Codex exited before {method}")
+            if message.get("id") == self.sequence:
+                if "error" in message:
+                    raise AssertionError(f"{method}: {message['error']}")
+                return message["result"]
+
+    def close(self):
+        self.process.terminate()
+        try:
+            self.process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
+
+
+def main():
+    root, companion, app, mode = sys.argv[1:]
+    root = Path(root)
+    codex_home = root / "codex"
+    codex_home.mkdir(exist_ok=True)
+    (codex_home / "config.toml").write_text(
+        "check_for_update_on_startup = false\n"
+        "[analytics]\nenabled = false\n"
+        "[mcp_servers.vps_pilot]\n"
+        f"command = {json.dumps(companion)}\n"
+        "startup_timeout_sec = 10\n"
+        "tool_timeout_sec = 70\n"
+        "[mcp_servers.vps_pilot.env]\n"
+        f"VPS_PILOT_APP_EXE = {json.dumps(app)}\n"
+        f"XDG_RUNTIME_DIR = {json.dumps(str(root / 'runtime'))}\n",
+        encoding="utf-8",
+    )
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(root),
+        "CODEX_HOME": str(codex_home),
+        "XDG_RUNTIME_DIR": str(root / "runtime"),
+    }
+    client = Codex(env, root)
+    try:
+        client.request("initialize", {
+            "clientInfo": {"name": "vps-pilot-fixture", "version": "1.0.0", "title": "VPS Pilot fixture"},
+            "capabilities": {"experimentalApi": True},
+        })
+        client.send("initialized", {})
+        thread = client.request("thread/start", {"cwd": str(root), "ephemeral": True})
+        thread_id = thread["thread"]["id"]
+        inventory = client.request("mcpServerStatus/list", {
+            "threadId": thread_id, "serverName": "vps_pilot", "detail": "toolsAndAuthOnly",
+        })
+        tools = next(server["tools"] for server in inventory["data"] if server["name"] == "vps_pilot")
+        assert set(tools) == {"servers_list", "server_overview"}, tools
+
+        def call(name, args):
+            result = client.request("mcpServer/tool/call", {
+                "threadId": thread_id, "server": "vps_pilot", "tool": name, "arguments": args,
+            })
+            print(json.dumps({"tool": name, "result": result}), flush=True)
+            return result
+
+        def error(result, code):
+            assert result["isError"] and result["content"][0]["text"].startswith(code + ":"), result
+
+        if mode == "offline":
+            error(call("servers_list", {}), "APP_UNAVAILABLE")
+            return
+
+        error(call("servers_list", {}), "APP_LOCKED")
+        (root / "unlock-fixture").touch()
+        deadline = time.monotonic() + 5
+        while not (root / "fixture-unlocked").exists():
+            assert time.monotonic() < deadline, "fixture did not unlock"
+            time.sleep(0.02)
+        # This request is intentionally first after unlock and triggers fresh approval.
+        listed = call("servers_list", {"alias": "fixture"})
+        server = listed["structuredContent"]["servers"][0]
+        assert server == {"alias": "fixture", "server_id": "known-fixture-id", "status": "connected"}, listed
+        result = call("server_overview", {"server_id": server["server_id"]})
+        assert_overview(result)
+        assert_overview(call("server_overview", {"server_id": "known-fixture-id"}))
+        error(call("server_overview", {"server_id": "denied-id"}), "TARGET_UNAVAILABLE")
+        malformed = call("server_overview", {"server_id": "known-fixture-id", "field_canary_secret": True})
+        error(malformed, "INVALID_REQUEST")
+        assert "field_canary_secret" not in json.dumps(malformed)
+    finally:
+        client.close()
+
+
+def assert_overview(result):
+    value = result["structuredContent"]
+    assert value["source"] == "live", result
+    assert value["root"]["total_bytes"] == 10000 and value["root"]["available_bytes"] == 7000, result
+    assert value["memory"]["total_bytes"] == 8192 and value["memory"]["available_bytes"] == 4096, result
+    assert 0 <= value["root"]["age_s"] <= 2 and 0 <= value["memory"]["age_s"] <= 2, result
+
+
+if __name__ == "__main__":
+    main()

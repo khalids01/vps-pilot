@@ -391,3 +391,54 @@ artifacts require network access. In an intercepted-TLS test environment, copy o
 the host's public CA bundle into the disposable image's system trust bundle; never
 disable TLS verification or copy private keys. Remove the fixture containers with
 `podman rm -fv` afterward. No important/client VPS or host package manager is used.
+
+## Local MCP through Codex
+
+On Linux x86-64 with Python 3 and Codex CLI installed, run from the repository root:
+
+```sh
+umask 022
+cargo build --locked --manifest-path crates/vps-pilot-mcp/Cargo.toml
+VPS_PILOT_MCP_FIXTURE_BIN="$PWD/crates/vps-pilot-mcp/target/debug/vps-pilot-mcp" \
+  cargo test --locked --manifest-path src-tauri/Cargo.toml --lib \
+  codex_mcp_disposable_ssh -- --ignored --nocapture
+```
+
+The fixture starts a disposable SSH server on loopback, verifies its host key
+through the app's SSH service, and starts the same private bridge used by the
+desktop. Its test-only authority approves a single synthetic profile. Codex runs
+its native MCP client through app-server stdio with temporary configuration and
+no model turn. The fixture neither launches the desktop window nor uses your
+saved VPS profiles.
+
+The recorded sequence includes `APP_LOCKED`, exact-alias lookup followed by an
+overview, a known-ID overview in one call, `TARGET_UNAVAILABLE`, and
+`INVALID_REQUEST` without reflecting the malformed parameter. Exactly two
+fixed SSH commands are expected. Both successful overviews report 7,000 of
+10,000 root bytes available and 4,096 of 8,192 memory bytes available, with an
+age of 0–2 seconds. MCP Inspector also lists both tools while the bridge is
+offline, and an offline read returns `APP_UNAVAILABLE`.
+
+For a desktop smoke test, build the app with
+`bun run tauri build --debug --no-bundle` and use a disposable SSH profile.
+In **Settings → Local MCP access**, enter the absolute path to the companion
+built above and enable it. The client configuration below registers only a
+stdio server. Use absolute paths for both binaries and your private
+`XDG_RUNTIME_DIR`; set a tool timeout long enough to complete the native review.
+
+```toml
+[mcp_servers.vps_pilot]
+command = "/absolute/path/to/vps-pilot-mcp"
+tool_timeout_sec = 70
+
+[mcp_servers.vps_pilot.env]
+VPS_PILOT_APP_EXE = "/absolute/path/to/src-tauri/target/debug/vps-pilot"
+XDG_RUNTIME_DIR = "/run/user/1000"
+```
+
+The first tool call opens a pending review in Settings. Verify the shown
+executable, select the disposable server, and approve read access. The grant
+ends on revocation, app lock, socket disconnect, or after 15 minutes. Switching
+focus with device lock enabled can return `APP_LOCKED`. The existing focus
+policy is part of this test. Linux peer identity checks require kernel support
+for `SO_PEERPIDFD` and refuse executables that are group- or world-writable.

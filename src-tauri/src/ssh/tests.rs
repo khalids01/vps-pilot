@@ -4071,3 +4071,21 @@ async fn approved_overview_reuses_monitor_and_bounds_probe() {
     .unwrap();
     service.close_stream(&profile.id, &id).await.unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "Requires local Codex CLI and a built companion; see tests/fixtures/README.md"]
+async fn codex_mcp_disposable_ssh() {
+    let fixture = Fixture::start(0, None).await;
+    let (_dir, service) = service();
+    let profile = fixture_connection(&service, &fixture).await;
+    crate::agent_bridge::codex_fixture::verify(service, profile).await;
+    let commands = fixture.commands.lock().unwrap();
+    assert_eq!(
+        commands.as_slice(),
+        [
+            agent_reads::overview_command(true, true),
+            agent_reads::overview_command(true, true),
+        ]
+    );
+}
