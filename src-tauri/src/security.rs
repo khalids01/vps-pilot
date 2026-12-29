@@ -26,6 +26,7 @@ struct LockState {
     unlocked: bool,
     authenticating: bool,
     generation: u64,
+    mcp_epoch: u64,
     activity: Instant,
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -80,6 +81,7 @@ impl Security {
                 unlocked: false,
                 authenticating: false,
                 generation: 0,
+                mcp_epoch: 0,
                 activity: Instant::now(),
             }),
         })
@@ -177,23 +179,46 @@ impl Security {
         })?;
         s.password_hash = Some(hash);
         s.enabled = enabled;
+        s.mcp_epoch = s.mcp_epoch.wrapping_add(1);
         s.unlocked = true;
         s.activity = Instant::now();
         s.generation = s.generation.wrapping_add(1);
         Ok(())
     }
+    fn expire_idle(s: &mut LockState) {
+        if s.unlocked && s.activity.elapsed() >= Duration::from_secs(300) {
+            s.unlocked = false;
+            s.generation = s.generation.wrapping_add(1);
+            if s.enabled {
+                s.mcp_epoch = s.mcp_epoch.wrapping_add(1);
+            }
+        }
+    }
+
     pub fn locked(&self) -> bool {
         self.state
             .lock()
             .map(|mut s| {
-                if s.unlocked && s.activity.elapsed() >= Duration::from_secs(300) {
-                    s.unlocked = false;
-                    s.generation = s.generation.wrapping_add(1);
-                }
+                Self::expire_idle(&mut s);
                 s.enabled && !s.unlocked
             })
             .unwrap_or(true)
     }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn mcp_epoch(&self) -> Option<u64> {
+        let mut s = self.state.lock().ok()?;
+        Self::expire_idle(&mut s);
+        (!s.enabled || s.unlocked).then_some(s.mcp_epoch)
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn unlock_test_fixture(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.unlocked = true;
+        state.activity = Instant::now();
+    }
+
     pub fn allows(&self, command: &str) -> bool {
         matches!(
             command,
@@ -212,6 +237,9 @@ impl Security {
             if !s.authenticating || cfg!(target_os = "linux") || s.password_hash.is_some() {
                 s.unlocked = false;
                 s.generation = s.generation.wrapping_add(1);
+                if s.enabled {
+                    s.mcp_epoch = s.mcp_epoch.wrapping_add(1);
+                }
             }
         }
     }
@@ -329,6 +357,9 @@ pub async fn app_security_enable(
             enabled,
             password_hash: s.password_hash.clone(),
         })?;
+        if s.enabled != enabled {
+            s.mcp_epoch = s.mcp_epoch.wrapping_add(1);
+        }
         s.enabled = enabled;
         Ok(())
     })

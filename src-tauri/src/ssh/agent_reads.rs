@@ -157,10 +157,11 @@ fn capacity(value: Measurement, now: Instant) -> Capacity {
     }
 }
 
-pub(super) struct ApprovedServer {
-    pub(super) profile_id: String,
-    pub(super) server_id: String,
-    pub(super) alias: String,
+pub(crate) struct ApprovedServer {
+    pub(crate) profile_id: String,
+    pub(crate) revision: String,
+    pub(crate) server_id: String,
+    pub(crate) alias: String,
 }
 
 pub(super) struct PinnedServer {
@@ -187,7 +188,7 @@ impl SshService {
             .map_err(|_| Error::AppUnavailable)?
             .profiles
             .iter()
-            .find(|profile| profile.id == grant.profile_id)
+            .find(|profile| profile.id == grant.profile_id && profile.revision == grant.revision)
             .ok_or(Error::TargetUnavailable)?;
         let handle = runtime
             .connections
@@ -235,7 +236,7 @@ impl SshService {
         Ok(())
     }
 
-    pub(super) async fn approved_server_overview(
+    pub(crate) async fn approved_server_overview(
         &self,
         approved: &[ApprovedServer],
         args: &OverviewArgs,
@@ -350,7 +351,7 @@ impl SshService {
         .unwrap_or(Err(Error::Timeout))
     }
 
-    async fn list_approved_servers(
+    pub(crate) async fn list_approved_servers(
         &self,
         approved: &[ApprovedServer],
         args: &ListArgs,
@@ -370,7 +371,9 @@ impl SshService {
                         .alias
                         .as_ref()
                         .is_none_or(|alias| alias == &grant.alias)
-                    && saved.iter().any(|profile| profile.id == grant.profile_id)
+                    && saved.iter().any(|profile| {
+                        profile.id == grant.profile_id && profile.revision == grant.revision
+                    })
             })
             .collect();
         if args.alias.is_some() && matches.len() > 1 {
@@ -414,9 +417,10 @@ impl SshService {
 mod tests {
     use super::*;
 
-    fn grant(profile_id: &str, server_id: &str) -> ApprovedServer {
+    fn grant(profile_id: &str, revision: &str, server_id: &str) -> ApprovedServer {
         ApprovedServer {
             profile_id: profile_id.into(),
+            revision: revision.into(),
             server_id: server_id.into(),
             alias: "staging".into(),
         }
@@ -440,19 +444,25 @@ mod tests {
                 })
                 .await
                 .unwrap();
-            ids.push(profile.id);
+            ids.push(profile);
         }
         let args = ListArgs {
             alias: Some("staging".into()),
             limit: 1,
         };
-        let grants = [grant(&ids[0], "s_first"), grant("orphan", "s_orphan")];
+        let grants = [
+            grant(&ids[0].id, &ids[0].revision, "s_first"),
+            grant("orphan", "invalid", "s_orphan"),
+        ];
         let result = service.list_approved_servers(&grants, &args).await.unwrap();
         assert_eq!(result.servers.len(), 1);
         assert_eq!(result.servers[0].server_id, "s_first");
         assert_eq!(result.servers[0].status, Status::Disconnected);
         assert!(!result.truncated);
-        let grants = [grant(&ids[0], "s_first"), grant(&ids[1], "s_second")];
+        let grants = [
+            grant(&ids[0].id, &ids[0].revision, "s_first"),
+            grant(&ids[1].id, &ids[1].revision, "s_second"),
+        ];
         assert_eq!(
             service
                 .list_approved_servers(&grants, &args)

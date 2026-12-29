@@ -3910,6 +3910,7 @@ async fn agent_pin_rejects_denial_disconnect_reconnect_and_profile_edit() {
     let profile = fixture_connection(&service, &fixture).await;
     let approved = [agent_reads::ApprovedServer {
         profile_id: profile.id.clone(),
+        revision: profile.revision.clone(),
         server_id: "s_fixture".into(),
         alias: "fixture".into(),
     }];
@@ -3961,6 +3962,7 @@ async fn approved_overview_reuses_monitor_and_bounds_probe() {
     let profile = fixture_connection(&service, &fixture).await;
     let approved = [agent_reads::ApprovedServer {
         profile_id: profile.id.clone(),
+        revision: profile.revision.clone(),
         server_id: "s_fixture".into(),
         alias: "fixture".into(),
     }];
