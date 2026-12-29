@@ -23,7 +23,10 @@ test("main window permissions cover registered application IPC commands", () => 
       }
     }
   }
-  const source = readFileSync(new URL("src/lib.rs", native), "utf8");
+  const source = readFileSync(new URL("src/lib.rs", native), "utf8").replace(
+    /#\[cfg\([^\n]+\)\]/g,
+    "",
+  );
   const handlers = source.match(/tauri::generate_handler!\[([\s\S]*?)\]/)?.[1];
   expect(handlers).toBeDefined();
   const registered = [

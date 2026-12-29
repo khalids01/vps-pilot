@@ -9,6 +9,7 @@ import {
   statIds,
   useAppSettings,
 } from "./app-settings";
+import { LocalMcpSettings } from "./local-mcp";
 import { ThemePicker } from "./theme-picker";
 
 const labels: Record<StatId, string> = {
@@ -30,6 +31,7 @@ export function SettingsPage() {
           <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
         </header>
         <DeviceSecuritySettings />
+        <LocalMcpSettings />
         <section
           aria-labelledby="appearance-heading"
           className="space-y-5 border-b border-border/70 py-6"

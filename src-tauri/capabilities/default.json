@@ -16,6 +16,7 @@
     "pm2-management",
     "proxy-management",
     "local-data",
+    "local-mcp-settings",
     "setup-keys",
     "setup-access",
     "setup-provisioning",

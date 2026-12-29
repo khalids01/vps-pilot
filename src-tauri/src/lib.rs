@@ -29,6 +29,8 @@ pub fn run() {
             app.manage(ssh::docker::database::DatabaseState::default());
             app.manage(ssh::setup_packages::PackageState::default());
             app.manage(security::Security::load(config.join("device-lock.json"))?);
+            #[cfg(target_os = "linux")]
+            app.manage(agent_bridge::Bridge::default());
             app.manage(db);
             Ok(())
         })
@@ -58,6 +60,14 @@ pub fn run() {
                 return true;
             }
             let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+                #[cfg(target_os = "linux")]
+                agent_bridge::mcp_status,
+                #[cfg(target_os = "linux")]
+                agent_bridge::mcp_enable,
+                #[cfg(target_os = "linux")]
+                agent_bridge::mcp_disable,
+                #[cfg(target_os = "linux")]
+                agent_bridge::mcp_review,
                 security::app_security_status,
                 security::app_security_unlock,
                 security::app_security_enable,
@@ -184,6 +194,8 @@ pub fn run() {
                 // The exit callback runs before process termination. Give SSH
                 // servers time to acknowledge cancellation of their listeners.
                 tauri::async_runtime::block_on(async {
+                    #[cfg(target_os = "linux")]
+                    app.state::<agent_bridge::Bridge>().disable().await;
                     let _ = tokio::time::timeout(
                         std::time::Duration::from_secs(7),
                         service.shutdown_forwards(),

@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "local-mcp-settings"
+description = "Permit the local Settings window to review and revoke local read-only MCP connections."
+commands.allow = ["mcp_status", "mcp_enable", "mcp_disable", "mcp_review"]
