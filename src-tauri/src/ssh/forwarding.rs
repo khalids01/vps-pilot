@@ -871,7 +871,7 @@ mod tests {
             assert!(states
                 .iter()
                 .any(|row| row.info.id == info.id && !row.active));
-            let released = TcpListener::bind(("0.0.0.0", destination_port))
+            let released = TcpListener::bind((LOOPBACK, destination_port))
                 .await
                 .unwrap();
             let mut byte = [0u8; 1];
@@ -903,7 +903,7 @@ mod tests {
                     .unwrap()
                     .iter()
                     .all(|row| row.info.id != info.id));
-                let released = TcpListener::bind(("0.0.0.0", destination_port))
+                let released = TcpListener::bind((LOOPBACK, destination_port))
                     .await
                     .unwrap();
                 let mut byte = [0u8; 1];
@@ -1010,11 +1010,11 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(&buffer, b"exit");
-        assert!(TcpListener::bind(("0.0.0.0", local_port)).await.is_err());
-        assert!(TcpListener::bind(("0.0.0.0", remote_port)).await.is_err());
+        assert!(TcpListener::bind((LOOPBACK, local_port)).await.is_err());
+        assert!(TcpListener::bind((LOOPBACK, remote_port)).await.is_err());
         service.shutdown_forwards().await;
-        let _local_replacement = TcpListener::bind(("0.0.0.0", local_port)).await.unwrap();
-        let _remote_replacement = TcpListener::bind(("0.0.0.0", remote_port)).await.unwrap();
+        let _local_replacement = TcpListener::bind((LOOPBACK, local_port)).await.unwrap();
+        let _remote_replacement = TcpListener::bind((LOOPBACK, remote_port)).await.unwrap();
         let mut byte = [0u8; 1];
         assert!(matches!(
             timeout(Duration::from_secs(2), local_socket.read(&mut byte))
