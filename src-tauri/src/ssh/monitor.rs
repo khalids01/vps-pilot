@@ -65,6 +65,65 @@ impl Sample {
     }
 }
 
+#[derive(Clone)]
+pub(super) struct SnapshotSlot {
+    pub connection_id: String,
+    pub latest: Arc<Mutex<Option<OverviewSnapshot>>>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Measurement {
+    pub total: u64,
+    pub available: u64,
+    pub received: Instant,
+    pub unix_seconds: u64,
+    pub age_at_receipt: Duration,
+}
+
+impl Measurement {
+    pub fn age(&self, now: Instant) -> Duration {
+        self.age_at_receipt
+            .saturating_add(now.saturating_duration_since(self.received))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct OverviewSnapshot {
+    pub root: Option<Measurement>,
+    pub memory: Option<Measurement>,
+}
+
+impl OverviewSnapshot {
+    fn from_sample(sample: &Sample) -> Self {
+        let received = Instant::now();
+        let unix_seconds = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let memory = Measurement {
+            total: sample.memory_total,
+            available: sample.memory_available,
+            received,
+            unix_seconds,
+            age_at_receipt: Duration::ZERO,
+        };
+        Self {
+            root: sample.capacity.as_ref().map(|capacity| {
+                // The remote sampler rounds capacity age down to whole seconds.
+                let age = sample.capacity_age.saturating_add(1);
+                Measurement {
+                    total: capacity.total,
+                    available: capacity.available,
+                    age_at_receipt: Duration::from_secs(age),
+                    unix_seconds: unix_seconds.saturating_sub(age),
+                    ..memory
+                }
+            }),
+            memory: Some(memory),
+        }
+    }
+}
+
 impl SshService {
     pub(super) async fn start_monitor(
         &self,
@@ -96,7 +155,7 @@ pub(super) async fn run(
     id: &str,
     channel: &mut Channel<client::Msg>,
     interval_seconds: u64,
-    sink: Sink,
+    (sink, snapshot): (Sink, Option<SnapshotSlot>),
     mut controls: mpsc::Receiver<Control>,
     mut cancelled: oneshot::Receiver<()>,
 ) -> Result<Option<u32>, String> {
@@ -139,6 +198,11 @@ pub(super) async fn run(
                             return Err("The sampler sent more than one response per request.".into());
                         }
                         let sample = Sample::parse(&buffer[..end])?;
+                        if let Some(slot) = &snapshot {
+                            if let Ok(mut latest) = slot.latest.lock() {
+                                *latest = Some(OverviewSnapshot::from_sample(&sample));
+                            }
+                        }
                         buffer.clear();
                         receiving = false;
                         sequence += 1;

@@ -8,6 +8,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 pub(super) struct StreamHandle {
     pub profile_id: String,
     pub monitoring: bool,
+    pub monitor_snapshot: Option<monitor::SnapshotSlot>,
     pub mutation_probe: Option<String>,
     pub verified: Arc<Mutex<bool>>,
     pub controls: mpsc::Sender<Control>,
@@ -176,11 +177,21 @@ impl SshService {
         let (cancel, cancelled) = oneshot::channel();
         let (finished, completion) = watch::channel(false);
         let verified = Arc::new(Mutex::new(false));
+        let monitor_snapshot = monitor_interval.and_then(|_| {
+            runtime
+                .connection_ids
+                .get(profile_id)
+                .map(|connection_id| monitor::SnapshotSlot {
+                    connection_id: connection_id.clone(),
+                    latest: Arc::new(Mutex::new(None)),
+                })
+        });
         runtime.streams.insert(
             id.clone(),
             StreamHandle {
                 profile_id: profile_id.into(),
                 monitoring: monitor_interval.is_some(),
+                monitor_snapshot: monitor_snapshot.clone(),
                 mutation_probe: None,
                 verified: verified.clone(),
                 controls: sender,
@@ -195,7 +206,7 @@ impl SshService {
                     &stream_id,
                     &mut channel,
                     interval,
-                    sink.clone(),
+                    (sink.clone(), monitor_snapshot),
                     receiver,
                     cancelled,
                 )

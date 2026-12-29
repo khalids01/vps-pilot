@@ -310,6 +310,22 @@ impl server::Handler for TestServer {
             self.sudo_verify_channels.insert(channel);
             return Ok(());
         }
+        if data == agent_reads::overview_command(true, true).as_bytes()
+            || data == agent_reads::overview_command(true, false).as_bytes()
+        {
+            let response = if data == agent_reads::overview_command(true, true).as_bytes() {
+                br#"{"root":{"total":10000,"available":7000},"memory":{"total":8192,"available":4096}}"#.as_slice()
+            } else {
+                b"{}".as_slice()
+            };
+            session.data(channel, response.to_vec())?;
+            session.exit_status_request(channel, 0)?;
+            session.close(channel)?;
+            return Ok(());
+        }
+        if data == agent_reads::overview_command(false, true).as_bytes() {
+            return Ok(());
+        }
         if data == monitor::command().as_bytes() {
             self.monitor_channels.insert(channel);
             return Ok(());
@@ -3883,4 +3899,164 @@ async fn staged_admin_rejects_non_root_sources_and_wrong_existing_mode() {
         .await
         .unwrap_err();
     assert!(error.contains("root"), "{error}");
+}
+
+#[tokio::test]
+async fn agent_pin_rejects_denial_disconnect_reconnect_and_profile_edit() {
+    use pilot_contract::Error;
+    let fixture = Fixture::start(0, None).await;
+    let dir = tempfile::tempdir().unwrap();
+    let service = SshService::new(dir.path().join("profiles.json"));
+    let profile = fixture_connection(&service, &fixture).await;
+    let approved = [agent_reads::ApprovedServer {
+        profile_id: profile.id.clone(),
+        server_id: "s_fixture".into(),
+        alias: "fixture".into(),
+    }];
+    assert!(matches!(
+        service.pin_approved_server(&approved, &profile.id).await,
+        Err(Error::TargetUnavailable)
+    ));
+    let pinned = service
+        .pin_approved_server(&approved, "s_fixture")
+        .await
+        .unwrap();
+    service.revalidate_pinned_server(&pinned).await.unwrap();
+    service.disconnect(&profile.id).await.unwrap();
+    assert_eq!(
+        service.revalidate_pinned_server(&pinned).await,
+        Err(Error::Disconnected)
+    );
+
+    let review = service.inspect(&profile.id).await.unwrap();
+    service
+        .connect(&profile.id, &review.challenge_id, FIXTURE_PASSWORD.into())
+        .await
+        .unwrap();
+    assert_eq!(
+        service.revalidate_pinned_server(&pinned).await,
+        Err(Error::TargetChanged)
+    );
+
+    let replacement = service
+        .pin_approved_server(&approved, "s_fixture")
+        .await
+        .unwrap();
+    service.disconnect(&profile.id).await.unwrap();
+    let mut edited = input(fixture.port);
+    edited.id = Some(profile.id.clone());
+    edited.username = "different-fixture-user".into();
+    service.save_profile(edited).await.unwrap();
+    assert_eq!(
+        service.revalidate_pinned_server(&replacement).await,
+        Err(Error::TargetChanged)
+    );
+}
+
+#[tokio::test]
+async fn approved_overview_reuses_monitor_and_bounds_probe() {
+    use pilot_contract::{Error, Field, MissingReason, OverviewArgs, Source};
+    let fixture = Fixture::start(0, None).await;
+    let (_dir, service) = service();
+    let profile = fixture_connection(&service, &fixture).await;
+    let approved = [agent_reads::ApprovedServer {
+        profile_id: profile.id.clone(),
+        server_id: "s_fixture".into(),
+        alias: "fixture".into(),
+    }];
+    let mut args = OverviewArgs {
+        server_id: "s_fixture".into(),
+        fields: None,
+        max_age_s: None,
+    };
+    let budget = Duration::from_secs(3);
+    let before = fixture.commands.lock().unwrap().len();
+    let cold = service
+        .approved_server_overview(&approved, &args, budget)
+        .await
+        .unwrap();
+    assert!(matches!(cold.source, Source::Live));
+    assert_eq!(cold.root.unwrap().available_bytes, 7000);
+    assert_eq!(cold.memory.unwrap().available_bytes, 4096);
+    assert_eq!(fixture.commands.lock().unwrap().len(), before + 1);
+
+    let (sink, mut output) = stream_sink();
+    let id = service
+        .start_monitor(&profile.id, 1, sink.clone())
+        .await
+        .unwrap();
+    assert!(matches!(
+        event(&mut output).await,
+        streams::StreamEvent::Metrics { sequence: 1, .. }
+    ));
+    assert!(service.start_monitor(&profile.id, 1, sink).await.is_err());
+    let before = fixture.commands.lock().unwrap().len();
+    let cached = service
+        .approved_server_overview(&approved, &args, budget)
+        .await
+        .unwrap();
+    assert!(matches!(cached.source, Source::Cache));
+    let root = cached.root.unwrap();
+    let memory = cached.memory.unwrap();
+    assert_eq!(root.available_bytes, 7000);
+    assert!(root.age_s > memory.age_s);
+    assert_eq!(fixture.commands.lock().unwrap().len(), before);
+    assert_eq!(fixture.monitor_requests.load(Ordering::SeqCst), 1);
+
+    service
+        .control(&profile.id, &id, streams::Control::Ack(1))
+        .await
+        .unwrap();
+    assert!(matches!(
+        event(&mut output).await,
+        streams::StreamEvent::Metrics { sequence: 2, .. }
+    ));
+    args.max_age_s = Some(1);
+    let partial = service
+        .approved_server_overview(&approved, &args, budget)
+        .await
+        .unwrap();
+    assert!(partial.root.is_none());
+    assert_eq!(partial.memory.unwrap().total_bytes, 8192);
+    assert!(
+        matches!(partial.missing.as_slice(), [missing] if missing.field == Field::Root
+        && matches!(missing.reason, MissingReason::Unavailable))
+    );
+    assert_eq!(
+        fixture.commands.lock().unwrap().last().unwrap(),
+        &agent_reads::overview_command(true, false)
+    );
+    assert_eq!(fixture.monitor_requests.load(Ordering::SeqCst), 2);
+
+    args.fields = Some(vec![Field::Memory]);
+    args.max_age_s = Some(0);
+    let stalled = service
+        .approved_server_overview(&approved, &args, Duration::from_millis(300))
+        .await;
+    assert!(matches!(stalled, Err(Error::Timeout)));
+    assert_eq!(
+        fixture.commands.lock().unwrap().last().unwrap(),
+        &agent_reads::overview_command(false, true)
+    );
+    let command_count = fixture.commands.lock().unwrap().len();
+    let closed_count = fixture.channels_closed.load(Ordering::SeqCst);
+    let mut cancelled = Box::pin(service.approved_server_overview(&approved, &args, budget));
+    tokio::select! {
+        result = &mut cancelled => panic!("stalled read returned before cancellation: {result:?}"),
+        _ = timeout(Duration::from_secs(1), async {
+            while fixture.commands.lock().unwrap().len() == command_count {
+                tokio::task::yield_now().await;
+            }
+        }) => {}
+    }
+    assert_eq!(fixture.commands.lock().unwrap().len(), command_count + 1);
+    drop(cancelled);
+    timeout(Duration::from_secs(1), async {
+        while fixture.channels_closed.load(Ordering::SeqCst) == closed_count {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    service.close_stream(&profile.id, &id).await.unwrap();
 }

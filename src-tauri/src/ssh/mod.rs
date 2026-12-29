@@ -12,6 +12,9 @@ pub mod docker;
 pub mod files;
 pub mod forwarding;
 pub mod monitor;
+// The bridge will wire these operations to authenticated callers in a later issue.
+#[allow(dead_code)]
+mod agent_reads;
 pub mod pm2;
 pub mod proxy;
 pub mod proxy_workspace;
