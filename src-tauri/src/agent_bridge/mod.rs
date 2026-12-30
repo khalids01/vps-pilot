@@ -2,6 +2,8 @@
 #[cfg(test)]
 pub(crate) mod codex_fixture;
 mod dispatch;
+#[cfg(test)]
+pub(crate) mod locked_review_fixture;
 mod session;
 mod socket;
 

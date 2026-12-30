@@ -4118,3 +4118,69 @@ async fn codex_mcp_disposable_ssh() {
         ]
     );
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn locked_review_fixture_uses_normal_lock_and_exact_native_read() {
+    use crate::{
+        agent_bridge::locked_review_fixture::{Intent, Review},
+        security::Security,
+    };
+    use pilot_contract::{Field, OverviewArgs};
+
+    let fixture = Fixture::start(0, None).await;
+    let (dir, service) = service();
+    let profile = fixture_connection(&service, &fixture).await;
+    let path = dir.path().join("lock.json");
+    std::fs::write(&path, b"true").unwrap();
+    let security = Security::load(path).unwrap();
+    security.unlock_test_fixture();
+    let peer = Uuid::new_v4();
+    let id = Uuid::new_v4();
+    let mut review =
+        Review::arm(peer, security.lock_snapshot_test_fixture(), Instant::now()).unwrap();
+    security.lock();
+    assert!(review.queue(
+        peer,
+        security.lock_snapshot_test_fixture(),
+        Instant::now(),
+        Intent {
+            id,
+            overview: OverviewArgs {
+                server_id: "fixture".into(),
+                fields: Some(vec![Field::Root, Field::Memory]),
+                max_age_s: Some(0)
+            },
+        }
+    ));
+    assert!(review
+        .inspect(security.lock_snapshot_test_fixture(), Instant::now())
+        .is_none());
+    assert!(fixture.commands.lock().unwrap().is_empty());
+    security.unlock_test_fixture();
+    let lock = security.lock_snapshot_test_fixture();
+    let details = review.inspect(lock, Instant::now()).unwrap();
+    assert_eq!(
+        details.overview.fields.as_deref(),
+        Some([Field::Root, Field::Memory].as_slice())
+    );
+    assert!(fixture.commands.lock().unwrap().is_empty());
+    let approved = review.approve(peer, id, lock, Instant::now()).unwrap();
+    let scope = [agent_reads::ApprovedServer {
+        profile_id: profile.id,
+        revision: profile.revision,
+        server_id: "fixture".into(),
+        alias: "fixture".into(),
+    }];
+    assert!(approved.can_release(security.lock_snapshot_test_fixture()));
+    let result = service
+        .approved_server_overview(&scope, &approved.overview, Duration::from_secs(3))
+        .await
+        .unwrap();
+    assert!(approved.can_release(security.lock_snapshot_test_fixture()));
+    assert_eq!(result.root.unwrap().available_bytes, 7000);
+    assert_eq!(result.memory.unwrap().available_bytes, 4096);
+    assert_eq!(fixture.commands.lock().unwrap().len(), 1);
+    security.lock();
+    assert!(!approved.can_release(security.lock_snapshot_test_fixture()));
+}
