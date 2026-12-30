@@ -1,0 +1,9 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "vps_pilot": {
+      "type": "stdio",
+      "command": "./bin/vps-pilot-mcp"
+    }
+  }
+}

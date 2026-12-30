@@ -1,0 +1,14 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "vps-pilot",
+  "version": "0.1.0",
+  "description": "Read approved VPS Pilot server status, root disk space, and memory through the local desktop app.",
+  "extensions": {
+    "com.openai": {
+      "requires_local_executor": true,
+      "interface": {
+        "displayName": "VPS Pilot"
+      }
+    }
+  }
+}
