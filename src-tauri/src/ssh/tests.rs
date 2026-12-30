@@ -4079,6 +4079,35 @@ async fn codex_mcp_disposable_ssh() {
     let fixture = Fixture::start(0, None).await;
     let (_dir, service) = service();
     let profile = fixture_connection(&service, &fixture).await;
+    let benchmark = std::env::var_os("VPS_PILOT_MCP_BENCHMARK_CSV").is_some();
+    if benchmark && std::env::var_os("VPS_PILOT_MCP_BENCHMARK_COLD").is_some() {
+        crate::agent_bridge::codex_fixture::verify(service, profile).await;
+        assert_eq!(
+            *fixture.commands.lock().unwrap(),
+            vec![agent_reads::overview_command(true, true); 12]
+        );
+        assert_eq!(fixture.monitor_requests.load(Ordering::SeqCst), 0);
+        return;
+    }
+    if benchmark {
+        let (sink, mut events) = stream_sink();
+        service.start_monitor(&profile.id, 1, sink).await.unwrap();
+        assert!(matches!(
+            event(&mut events).await,
+            streams::StreamEvent::Metrics { .. }
+        ));
+        // Keep the validated first sample in cache, with no further sampler ACKs.
+        crate::agent_bridge::codex_fixture::verify(service, profile).await;
+        drop(events);
+        let commands = fixture.commands.lock().unwrap();
+        assert_eq!(commands.first(), Some(&monitor::command()));
+        assert_eq!(
+            commands[1..],
+            vec![agent_reads::overview_command(true, true); 12]
+        );
+        assert_eq!(fixture.monitor_requests.load(Ordering::SeqCst), 1);
+        return;
+    }
     crate::agent_bridge::codex_fixture::verify(service, profile).await;
     let commands = fixture.commands.lock().unwrap();
     assert_eq!(

@@ -45,6 +45,7 @@ pub(crate) async fn verify(ssh: SshService, profile: crate::ssh::store::Profile)
         .unwrap();
     authority.security.lock();
 
+    let benchmark = std::env::var_os("VPS_PILOT_MCP_BENCHMARK_CSV");
     let runner = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/codex-mcp.py");
     let mut child = std::process::Command::new("python3")
         .arg(runner)
@@ -52,6 +53,14 @@ pub(crate) async fn verify(ssh: SshService, profile: crate::ssh::store::Profile)
         .arg(companion)
         .arg(current)
         .arg("paired")
+        .arg(benchmark.as_deref().unwrap_or_default())
+        .arg(
+            if std::env::var_os("VPS_PILOT_MCP_BENCHMARK_COLD").is_some() {
+                "cold"
+            } else {
+                ""
+            },
+        )
         .spawn()
         .unwrap();
     let result = tokio::time::timeout(Duration::from_secs(90), async {

@@ -1,0 +1,13 @@
+iteration,scenario,elapsed_ms,tool_calls,ssh_execs,argument_bytes,structured_bytes,result_bytes,source,root_age_s,memory_age_s
+1,known_cold,2.276,1,1,32,205,512,live,1,1
+2,known_cold,41.577,1,1,32,205,512,live,1,1
+3,known_cold,41.141,1,1,32,205,512,live,1,1
+4,known_cold,41.305,1,1,32,205,512,live,1,1
+5,known_cold,40.671,1,1,32,205,512,live,1,1
+6,known_cold,40.766,1,1,32,205,512,live,1,1
+7,known_cold,41.971,1,1,32,205,512,live,1,1
+8,known_cold,41.995,1,1,32,205,512,live,1,1
+9,known_cold,40.908,1,1,32,205,512,live,1,1
+10,known_cold,40.99,1,1,32,205,512,live,1,1
+11,known_cold,41.113,1,1,32,205,512,live,1,1
+12,known_cold,42.007,1,1,32,205,512,live,1,1

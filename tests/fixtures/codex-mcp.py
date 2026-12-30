@@ -56,7 +56,8 @@ class Codex:
 
 
 def main():
-    root, companion, app, mode = sys.argv[1:]
+    root, companion, app, mode = sys.argv[1:5]
+    benchmark_output = sys.argv[5] if len(sys.argv) > 5 else ""
     root = Path(root)
     codex_home = root / "codex"
     codex_home.mkdir(exist_ok=True)
@@ -116,6 +117,12 @@ def main():
         error(call("servers_list", {}), "APP_LOCKED")
         (root / "unlock-fixture").touch()
         wait_for_marker("fixture-unlocked")
+        if benchmark_output:
+            paired = call("servers_list", {"alias": "fixture"})
+            assert paired["structuredContent"]["servers"][0]["server_id"] == "known-fixture-id"
+            print("Catalog bytes:", len(json.dumps(tools, separators=(",", ":"), ensure_ascii=False).encode()))
+            benchmark(client.request, thread_id, benchmark_output, len(sys.argv) > 6 and sys.argv[6] == "cold")
+            return
         # This request is intentionally first after unlock and triggers fresh approval.
         listed = call("servers_list", {"alias": "fixture"})
         server = listed["structuredContent"]["servers"][0]
@@ -132,6 +139,63 @@ def main():
         error(call("server_overview", {"server_id": "known-fixture-id"}), "APP_LOCKED")
     finally:
         client.close()
+
+
+def benchmark(request, thread_id, output, cold):
+    import csv
+
+    def size(value):
+        return len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode())
+
+    rows = []
+    scenarios = ("known_cold",) if cold else ("known_cache", "known_fresh", "alias_cache", "denied")
+    for iteration in range(1, 13):
+        for scenario in scenarios:
+            calls = []
+
+            def call(tool, args):
+                result = request("mcpServer/tool/call", {
+                    "threadId": thread_id, "server": "vps_pilot", "tool": tool, "arguments": args,
+                })
+                calls.append((args, result))
+                return result
+
+            server_id = "denied-id" if scenario == "denied" else "known-fixture-id"
+            start = time.perf_counter_ns()
+            if scenario == "alias_cache":
+                found = call("servers_list", {"alias": "fixture"})["structuredContent"]["servers"]
+                assert len(found) == 1 and found[0]["alias"] == "fixture", found
+                server_id = found[0]["server_id"]
+            args = {"server_id": server_id}
+            if scenario == "known_fresh":
+                args["max_age_s"] = 0
+            result = call("server_overview", args)
+            elapsed = (time.perf_counter_ns() - start) / 1_000_000
+            data = result.get("structuredContent", {})
+            if scenario == "denied":
+                assert result["isError"] and result["content"][0]["text"].startswith("TARGET_UNAVAILABLE:")
+            else:
+                assert not result["isError"], result
+                assert data["source"] == ("live" if scenario in ("known_fresh", "known_cold") else "cache"), result
+                assert (data["root"]["available_bytes"], data["root"]["total_bytes"]) == (7000, 10000)
+                assert (data["memory"]["available_bytes"], data["memory"]["total_bytes"]) == (4096, 8192)
+            rows.append({
+                "iteration": iteration,
+                "scenario": scenario,
+                "elapsed_ms": round(elapsed, 3),
+                "tool_calls": len(calls),
+                "ssh_execs": int(scenario in ("known_fresh", "known_cold")),
+                "argument_bytes": sum(size(args) for args, _ in calls),
+                "structured_bytes": sum(size(r["structuredContent"]) for _, r in calls if "structuredContent" in r),
+                "result_bytes": sum(size(r) for _, r in calls),
+                "source": data.get("source", ""),
+                "root_age_s": data.get("root", {}).get("age_s", ""),
+                "memory_age_s": data.get("memory", {}).get("age_s", ""),
+            })
+    with open(output, "x", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=rows[0], lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
 
 
 def assert_overview(result):
