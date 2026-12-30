@@ -124,6 +124,7 @@ The browser preview cannot make real SSH connections because it has no native
 bridge. Automated browser scenarios supply synthetic fixtures.
 
 ## More documentation
+- [Local MCP setup, updates, and removal](integrations/chatgpt/README.md) for ChatGPT desktop and Codex CLI.
 
 - [Application guide](docs/app-guide.md) — detailed workflows, safety behavior
   and earlier increment notes.
