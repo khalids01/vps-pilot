@@ -4123,7 +4123,7 @@ async fn codex_mcp_disposable_ssh() {
 #[tokio::test]
 async fn locked_review_fixture_uses_normal_lock_and_exact_native_read() {
     use crate::{
-        agent_bridge::locked_review_fixture::{Intent, Review},
+        agent_bridge::locked_review::{Intent, Review},
         security::Security,
     };
     use pilot_contract::{Field, OverviewArgs};

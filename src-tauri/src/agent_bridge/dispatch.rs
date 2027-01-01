@@ -15,6 +15,9 @@ use tokio::sync::watch;
 
 pub(super) trait Authority: Send + Sync + 'static {
     fn epoch(&self) -> Option<u64>;
+    fn lock_snapshot(&self) -> Option<(u64, bool)> {
+        None
+    }
     fn execute(
         &self,
         grant: &Grant,
@@ -28,6 +31,10 @@ pub(super) struct NativeAuthority(pub tauri::AppHandle);
 impl Authority for NativeAuthority {
     fn epoch(&self) -> Option<u64> {
         self.0.state::<Security>().mcp_epoch()
+    }
+
+    fn lock_snapshot(&self) -> Option<(u64, bool)> {
+        self.0.state::<Security>().mcp_lock_snapshot()
     }
 
     async fn execute(&self, grant: &Grant, op: Operation, budget: Duration) -> Outcome {
@@ -78,6 +85,63 @@ async fn invalidated(authority: &impl Authority, lease: &Lease) -> Error {
             return error;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+async fn idle_invalidated(authority: &impl Authority, lease: &Lease) {
+    loop {
+        if approved(authority, lease).is_err()
+            && !(lease.grant().is_ok()
+                && authority
+                    .lock_snapshot()
+                    .is_some_and(|lock| lease.armed(lock)))
+        {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+async fn queued_overview(
+    authority: &impl Authority,
+    lease: &Lease,
+    lock: (u64, bool),
+    args: pilot_contract::OverviewArgs,
+    budget: Duration,
+) -> Outcome {
+    if let Err(error) = lease.queue_read(lock, args) {
+        return Outcome::Error(error);
+    }
+    let approved = match lease.await_read(|| authority.lock_snapshot()).await {
+        Ok(approved) => approved,
+        Err(error) => return Outcome::Error(error),
+    };
+    let mut grant = match lease.grant() {
+        Ok(grant) => grant,
+        Err(error) => return Outcome::Error(error),
+    };
+    let Some(epoch) = authority.epoch() else {
+        return Outcome::Error(Error::AppLocked);
+    };
+    grant.epoch = epoch;
+    let guard = || {
+        lease.grant().is_ok()
+            && authority
+                .lock_snapshot()
+                .is_some_and(|lock| approved.can_release(lock))
+    };
+    if !guard() {
+        return Outcome::Error(Error::AppLocked);
+    }
+    let op = Operation::ServerOverview(approved.overview.clone());
+    tokio::select! {
+        biased;
+        _ = async { while guard() { tokio::time::sleep(Duration::from_millis(50)).await; } } =>
+            Outcome::Error(Error::AppLocked),
+        result = tokio::time::timeout(budget, authority.execute(&grant, op, budget)) => {
+            if !guard() { Outcome::Error(Error::AppLocked) }
+            else { result.unwrap_or(Outcome::Error(Error::Timeout)) }
+        }
     }
 }
 
@@ -163,7 +227,7 @@ pub(super) async fn serve(
         let bytes = tokio::select! {
             biased;
             _ = shutdown.changed() => return Ok(()),
-            _ = invalidated(authority.as_ref(), &lease) => return Ok(()),
+            _ = idle_invalidated(authority.as_ref(), &lease) => return Ok(()),
             bytes = idle => bytes?,
         };
         let request = match Request::decode(&bytes) {
@@ -181,6 +245,34 @@ pub(super) async fn serve(
             }
         };
         let budget = Duration::from_millis(u64::from(request.budget_ms.min(6500)));
+        if let Some(lock) = authority
+            .lock_snapshot()
+            .filter(|lock| lock.1 && lease.armed(*lock))
+        {
+            if let Operation::ServerOverview(args) = request.operation {
+                let outcome = tokio::select! {
+                    biased;
+                    _ = shutdown.changed() => return Ok(()),
+                    _ = reader.read_u8() => return Ok(()),
+                    outcome = queued_overview(authority.as_ref(), &lease, lock, args, budget) => outcome,
+                };
+                let outcome = if authority.lock_snapshot() == Some((lock.0, false)) {
+                    outcome
+                } else {
+                    Outcome::Error(Error::AppLocked)
+                };
+                let reply = Reply {
+                    v: VERSION,
+                    id: request.id,
+                    outcome,
+                };
+                return tokio::select! {
+                    biased;
+                    _ = shutdown.changed() => Ok(()),
+                    result = send(&mut writer, &reply) => result,
+                };
+            }
+        }
         let mut outcome = match approved(authority.as_ref(), &lease) {
             Ok(grant) => tokio::select! {
                 biased;
@@ -232,6 +324,10 @@ mod tests {
             self.security.mcp_epoch()
         }
 
+        fn lock_snapshot(&self) -> Option<(u64, bool)> {
+            self.security.mcp_lock_snapshot()
+        }
+
         async fn execute(&self, _: &Grant, _: Operation, _: Duration) -> Outcome {
             self.started.notify_one();
             self.release.notified().await;
@@ -248,6 +344,17 @@ mod tests {
 
     #[tokio::test]
     async fn focus_lock_during_read_discards_data_and_revokes_pairing() {
+        desktop_review_fixture(None).await;
+    }
+
+    #[tokio::test]
+    async fn armed_socket_waits_for_exact_native_review() {
+        for decision in [Some(true), Some(false), None] {
+            desktop_review_fixture(Some(decision)).await;
+        }
+    }
+
+    async fn desktop_review_fixture(one_shot: Option<Option<bool>>) {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("lock.json");
         std::fs::write(&path, b"true").unwrap();
@@ -295,14 +402,31 @@ mod tests {
             serde_json::from_slice(&read_frame(&mut client, MAX_REPLY_BYTES).await.unwrap())
                 .unwrap();
         assert_eq!(handshake.error, None);
+        let operation = if one_shot.is_some() {
+            pairing
+                .review_read(
+                    uuid::Uuid::parse_str(&review.id).unwrap(),
+                    authority.lock_snapshot().unwrap(),
+                    None,
+                )
+                .unwrap();
+            authority.security.lock();
+            Operation::ServerOverview(pilot_contract::OverviewArgs {
+                server_id: "fixture-id".into(),
+                fields: Some(vec![pilot_contract::Field::Root]),
+                max_age_s: None,
+            })
+        } else {
+            Operation::ServersList(ListArgs {
+                alias: None,
+                limit: 1,
+            })
+        };
         let request = Request {
             v: VERSION,
             id: "request".into(),
             budget_ms: 1000,
-            operation: Operation::ServersList(ListArgs {
-                alias: None,
-                limit: 1,
-            }),
+            operation,
         };
         write_frame(
             &mut client,
@@ -311,6 +435,46 @@ mod tests {
         )
         .await
         .unwrap();
+        if let Some(decision) = one_shot {
+            assert!(
+                tokio::time::timeout(Duration::from_millis(100), authority.started.notified())
+                    .await
+                    .is_err()
+            );
+            assert!(pairing
+                .read_status(authority.lock_snapshot().unwrap())
+                .is_none());
+            authority.security.unlock_test_fixture();
+            let lock = authority.lock_snapshot().unwrap();
+            let pending = pairing.read_status(lock).unwrap();
+            assert_eq!(pending.alias.as_deref(), Some("fixture"));
+            assert_eq!(pending.fields, Some(vec![pilot_contract::Field::Root]));
+            if let Some(approve) = decision {
+                pairing
+                    .review_read(
+                        uuid::Uuid::parse_str(&pending.id).unwrap(),
+                        lock,
+                        Some(approve),
+                    )
+                    .unwrap();
+                if approve {
+                    authority.release.notify_one();
+                }
+                let reply: Reply = serde_json::from_slice(
+                    &read_frame(&mut client, MAX_REPLY_BYTES).await.unwrap(),
+                )
+                .unwrap();
+                assert!(if approve {
+                    matches!(reply.outcome, Outcome::ServersList(_))
+                } else {
+                    matches!(reply.outcome, Outcome::Error(Error::ApprovalRequired))
+                });
+            }
+            drop(client);
+            task.await.unwrap().unwrap();
+            assert!(pairing.state().is_none());
+            return;
+        }
         authority.started.notified().await;
         authority.security.lock();
         authority.release.notify_one();

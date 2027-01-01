@@ -1,5 +1,6 @@
+use super::locked_review::{Approved, Intent, Review};
 use pilot_contract::local::Peer;
-use pilot_contract::Error;
+use pilot_contract::{Error, Field, OverviewArgs};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -24,7 +25,21 @@ pub(super) struct Grant {
 }
 
 #[derive(Default)]
-pub(super) struct Pairing(Mutex<Option<Entry>>);
+pub(super) struct Pairing(Mutex<Option<Entry>>, Mutex<Option<NextRead>>);
+
+struct NextRead {
+    lease: Uuid,
+    review: Option<Review>,
+    approved: Option<Approved>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ReadStatus {
+    pub(super) id: String,
+    pub(super) alias: Option<String>,
+    pub(super) fields: Option<Vec<Field>>,
+}
 
 struct Entry {
     id: Uuid,
@@ -113,6 +128,89 @@ impl Pairing {
             .map_err(|_| Error::ApprovalRequired)
     }
 
+    pub fn read_status(&self, lock: (u64, bool)) -> Option<ReadStatus> {
+        if lock.1 {
+            return None;
+        }
+        let active = self.0.lock().ok()?;
+        let entry = active.as_ref()?;
+        let next = self.1.lock().ok()?;
+        let slot = next.as_ref().filter(|slot| slot.lease == entry.id)?;
+        let review = slot
+            .review
+            .as_ref()
+            .filter(|review| review.valid(lock, Instant::now()))?;
+        let intent = review.inspect(lock, Instant::now());
+        let alias =
+            if let (Some(intent), Decision::Granted(grant)) = (intent, &*entry.decision.borrow()) {
+                grant
+                    .profiles
+                    .iter()
+                    .find(|profile| profile.server_id == intent.overview.server_id)
+                    .map(|profile| profile.alias.clone())
+            } else {
+                None
+            };
+        Some(ReadStatus {
+            id: intent.map_or_else(|| entry.id.to_string(), |intent| intent.id.to_string()),
+            alias,
+            fields: intent.map(|intent| {
+                intent
+                    .overview
+                    .fields
+                    .clone()
+                    .unwrap_or(vec![Field::Root, Field::Memory])
+            }),
+        })
+    }
+
+    pub fn review_read(
+        &self,
+        id: Uuid,
+        lock: (u64, bool),
+        approve: Option<bool>,
+    ) -> Result<(), Error> {
+        let active = self.0.lock().map_err(|_| Error::AppUnavailable)?;
+        let entry = active.as_ref().ok_or(Error::ApprovalRequired)?;
+        let decision = entry.decision.borrow();
+        let Decision::Granted(grant) = &*decision else {
+            return Err(Error::ApprovalRequired);
+        };
+        if lock.1 || Instant::now() >= grant.expires {
+            return Err(Error::ApprovalRequired);
+        }
+        let mut next = self.1.lock().map_err(|_| Error::AppUnavailable)?;
+        if let Some(approve) = approve {
+            let slot = next
+                .as_mut()
+                .filter(|slot| slot.lease == entry.id)
+                .ok_or(Error::ApprovalRequired)?;
+            let now = Instant::now();
+            if slot
+                .review
+                .as_ref()
+                .and_then(|review| review.inspect(lock, now))
+                .is_none_or(|intent| intent.id != id)
+            {
+                return Err(Error::ApprovalRequired);
+            }
+            let review = slot.review.take().ok_or(Error::ApprovalRequired)?;
+            if approve {
+                slot.approved = review.approve(entry.id, id, lock, now);
+            }
+        } else {
+            if id != entry.id || lock.0 != grant.epoch {
+                return Err(Error::ApprovalRequired);
+            }
+            *next = Some(NextRead {
+                lease: id,
+                review: Review::arm(id, lock, Instant::now()),
+                approved: None,
+            });
+        }
+        Ok(())
+    }
+
     pub fn revoke(&self, id: Option<Uuid>, reason: Error) {
         if let Ok(active) = self.0.lock() {
             if let Some(entry) = active
@@ -126,6 +224,78 @@ impl Pairing {
 }
 
 impl Lease {
+    pub fn armed(&self, lock: (u64, bool)) -> bool {
+        self.pairing.1.lock().is_ok_and(|next| {
+            next.as_ref().is_some_and(|slot| {
+                slot.lease == self.id
+                    && slot
+                        .review
+                        .as_ref()
+                        .is_some_and(|review| review.valid(lock, Instant::now()))
+            })
+        })
+    }
+
+    pub fn queue_read(&self, lock: (u64, bool), args: OverviewArgs) -> Result<(), Error> {
+        let grant = self.grant()?;
+        if !grant
+            .profiles
+            .iter()
+            .any(|profile| profile.server_id == args.server_id)
+        {
+            return Err(Error::TargetUnavailable);
+        }
+        let mut next = self.pairing.1.lock().map_err(|_| Error::AppUnavailable)?;
+        let review = next
+            .as_mut()
+            .filter(|slot| slot.lease == self.id)
+            .and_then(|slot| slot.review.as_mut())
+            .ok_or(Error::AppLocked)?;
+        review
+            .queue(
+                self.id,
+                lock,
+                Instant::now(),
+                Intent {
+                    id: Uuid::new_v4(),
+                    overview: args,
+                },
+            )
+            .then_some(())
+            .ok_or(Error::AppLocked)
+    }
+
+    pub async fn await_read(
+        &self,
+        snapshot: impl Fn() -> Option<(u64, bool)>,
+    ) -> Result<Approved, Error> {
+        loop {
+            let lock = snapshot().ok_or(Error::AppLocked)?;
+            self.grant()?;
+            {
+                let mut next = self.pairing.1.lock().map_err(|_| Error::AppUnavailable)?;
+                let slot = next
+                    .as_mut()
+                    .filter(|slot| slot.lease == self.id)
+                    .ok_or(Error::ApprovalRequired)?;
+                if let Some(approved) = slot.approved.take() {
+                    return approved
+                        .can_release(lock)
+                        .then_some(approved)
+                        .ok_or(Error::AppLocked);
+                }
+                if slot
+                    .review
+                    .as_ref()
+                    .is_none_or(|review| !review.valid(lock, Instant::now()))
+                {
+                    return Err(Error::ApprovalRequired);
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     pub async fn wait_for_review(&mut self) -> Result<(), Error> {
         tokio::time::timeout(REVIEW_WINDOW, async {
             loop {
@@ -161,6 +331,9 @@ impl Drop for Lease {
         if let Ok(mut active) = self.pairing.0.lock() {
             if active.as_ref().is_some_and(|entry| entry.id == self.id) {
                 *active = None;
+                if let Ok(mut next) = self.pairing.1.lock() {
+                    *next = None;
+                }
             }
         }
     }

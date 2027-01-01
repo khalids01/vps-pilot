@@ -68,6 +68,8 @@ pub fn run() {
                 agent_bridge::mcp_disable,
                 #[cfg(target_os = "linux")]
                 agent_bridge::mcp_review,
+                #[cfg(target_os = "linux")]
+                agent_bridge::mcp_next_read,
                 security::app_security_status,
                 security::app_security_unlock,
                 security::app_security_enable,

@@ -2,8 +2,7 @@
 #[cfg(test)]
 pub(crate) mod codex_fixture;
 mod dispatch;
-#[cfg(test)]
-pub(crate) mod locked_review_fixture;
+pub(crate) mod locked_review;
 mod session;
 mod socket;
 
@@ -42,6 +41,8 @@ pub(crate) struct Status {
     enabled: bool,
     executable: Option<String>,
     review: Option<session::ReviewState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_read: Option<session::ReadStatus>,
 }
 
 impl Bridge {
@@ -111,6 +112,7 @@ impl Bridge {
             executable: running
                 .map(|running| running.expected.path().to_string_lossy().into_owned()),
             review: running.and_then(|running| running.pairing.state()),
+            next_read: None,
         }
     }
 }
@@ -139,7 +141,14 @@ async fn listen(
 
 #[tauri::command]
 pub(crate) async fn mcp_status(app: tauri::AppHandle) -> Status {
-    app.state::<Bridge>().status().await
+    let bridge = app.state::<Bridge>();
+    let mut status = bridge.status().await;
+    if let Some(lock) = app.state::<Security>().mcp_lock_snapshot() {
+        if let Some(running) = bridge.0.lock().await.as_ref() {
+            status.next_read = running.pairing.read_status(lock);
+        }
+    }
+    status
 }
 
 #[tauri::command]
@@ -151,6 +160,29 @@ pub(crate) async fn mcp_enable(app: tauri::AppHandle, executable: String) -> Res
         .map_err(|_| "Choose an executable you own that is writable only by its owner.")?;
     app.state::<Bridge>().enable(&runtime, expected, Arc::new(NativeAuthority(app.clone()))).await
         .map_err(|_| "Cannot enable local MCP. Check the app lock and private runtime directory, or close the other VPS Pilot instance.".into())
+}
+
+#[tauri::command]
+pub(crate) async fn mcp_next_read(
+    app: tauri::AppHandle,
+    id: String,
+    approve: Option<bool>,
+) -> Result<(), String> {
+    let id = Uuid::parse_str(&id).map_err(|_| "Invalid review.")?;
+    let lock = app
+        .state::<Security>()
+        .mcp_lock_snapshot()
+        .ok_or("Enable app lock first.")?;
+    if lock.1 {
+        return Err("Unlock VPS Pilot first.".into());
+    }
+    let bridge = app.state::<Bridge>();
+    let state = bridge.0.lock().await;
+    let running = state.as_ref().ok_or("Local MCP is disabled.")?;
+    running
+        .pairing
+        .review_read(id, lock, approve)
+        .map_err(|_| "The read review is no longer available.".into())
 }
 
 #[tauri::command]

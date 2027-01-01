@@ -93,7 +93,7 @@ impl Companion {
         write_frame(&mut socket, &bytes, MAX_REQUEST_BYTES)
             .await
             .map_err(|_| Error::AppUnavailable)?;
-        let reply: Reply = receive(&mut socket, Duration::from_secs(8)).await?;
+        let reply: Reply = receive(&mut socket, Duration::from_secs(38)).await?;
         if reply.v != VERSION || reply.id != request.id {
             return Err(Error::UpdateRequired);
         }

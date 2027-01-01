@@ -1,21 +1,19 @@
-# Locked-user read review prototype
+# One-shot locked reads
 
-Run `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib locked_review`.
-The prototype is compiled only for tests. It exercises the native lock and
-reads from the disposable loopback SSH fixture.
+This opt-in flow uses an already paired local companion and a known opaque
+server ID. With app lock enabled and VPS Pilot unlocked, approve normal access
+to a disposable profile, then choose **Review next read** in Settings. Within
+30 seconds of arming, switch to the local chat and request an overview for the
+known ID. Return to VPS Pilot, unlock normally, and review the exact profile
+and fields. Choose **Approve this read** or **Reject read**.
 
-The approved interaction is **Review next read** while unlocked. The arm covers
-one lock transition and one read. The fixture uses a 30-second window from
-arming, so an intent can never wait longer than 30 seconds. The pending intent
-carries a peer, request ID, opaque target, and exact root or memory fields.
-Before normal unlock, the UI would show only that a request is pending. After
-unlock, native review must show the peer, target, and requested fields. Approval
-is single-use. The fixture checks the same unlocked generation before reading
-and before releasing the result.
+The arm is bound to the live companion connection. A queued request carries no
+new grant and performs no SSH work until approval. Timeout, disconnect,
+revocation, or another lock invalidates it. Successful one-shot reads close
+the session. The normal focus-loss lock remains active. Without an arm,
+locked requests still return `APP_LOCKED`.
 
-Timeout and a second lock invalidate the intent. Rejection or connection
-teardown drops the owned review. The fixture models that ownership explicitly.
-A desktop implementation still needs to connect the state machine to socket
-teardown and native Settings, show the pending indicator, and test the focus
-transition in a real window. Existing desktop clients still receive
-`APP_LOCKED`.
+Run `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib agent_bridge`
+for pairing, rejection, disconnect and lock checks through a local socket.
+Run the same command with `locked_review` for epoch checks and the disposable
+SSH read. Verify the window focus transition separately in a local desktop chat.

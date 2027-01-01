@@ -9,6 +9,7 @@ import { safeError, useServerProfiles } from "@/features/ssh/api";
 type Status = {
   enabled: boolean;
   executable: string | null;
+  nextRead?: { id: string; alias: string | null; fields: string[] | null };
   review: { id: string; pid: number; granted: boolean } | null;
 };
 
@@ -157,6 +158,56 @@ export function LocalMcpSettings() {
               Disable local MCP
             </Button>
           </div>
+          {review?.granted && !current.nextRead && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                void change("mcp_next_read", { id: review.id, approve: null })
+              }
+            >
+              Review next read
+            </Button>
+          )}
+          {current.nextRead && (
+            <div className="space-y-2 text-sm">
+              <p>
+                {current.nextRead.alias
+                  ? `Read ${current.nextRead.fields?.join(" and ")} on ${current.nextRead.alias}?`
+                  : "Armed for one overview request within 30 seconds."}
+              </p>
+              {current.nextRead.alias && (
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() =>
+                      void change("mcp_next_read", {
+                        id: current.nextRead?.id,
+                        approve: false,
+                      })
+                    }
+                  >
+                    Reject read
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={busy}
+                    onClick={() =>
+                      void change("mcp_next_read", {
+                        id: current.nextRead?.id,
+                        approve: true,
+                      })
+                    }
+                  >
+                    Approve this read
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
           {review && current.executable && (
             <Review
               key={review.id}

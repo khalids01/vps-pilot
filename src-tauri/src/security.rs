@@ -212,6 +212,13 @@ impl Security {
         (!s.enabled || s.unlocked).then_some(s.mcp_epoch)
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn mcp_lock_snapshot(&self) -> Option<(u64, bool)> {
+        let mut state = self.state.lock().ok()?;
+        Self::expire_idle(&mut state);
+        state.enabled.then_some((state.mcp_epoch, !state.unlocked))
+    }
+
     #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn lock_snapshot_test_fixture(&self) -> (u64, bool) {
         let mut state = self.state.lock().unwrap();

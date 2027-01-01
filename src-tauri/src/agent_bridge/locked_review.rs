@@ -1,4 +1,4 @@
-//! Fixture-only prototype. Queued inputs never carry a grant or run SSH.
+//! One-shot intent consent. Queued inputs never carry a grant or run SSH.
 use pilot_contract::OverviewArgs;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -20,6 +20,7 @@ pub(crate) struct Review {
 pub(crate) struct Approved {
     pub(crate) overview: OverviewArgs,
     epoch: u64,
+    deadline: Instant,
 }
 
 impl Review {
@@ -72,16 +73,18 @@ impl Review {
         Some(Approved {
             overview: self.pending?.overview,
             epoch: self.epoch,
+            deadline: self.deadline,
         })
     }
 
-    // Both UI rejection and the owning connection's drop discard the review.
-    pub(crate) fn cancel(self) {}
+    pub(crate) fn valid(&self, lock: (u64, bool), now: Instant) -> bool {
+        now < self.deadline && (lock.0 == self.epoch || lock == (self.epoch.wrapping_sub(1), false))
+    }
 }
 
 impl Approved {
     pub(crate) fn can_release(&self, lock: (u64, bool)) -> bool {
-        lock == (self.epoch, false)
+        lock == (self.epoch, false) && Instant::now() < self.deadline
     }
 }
 
@@ -119,7 +122,7 @@ fn locked_review_rejects_other_peers_and_expires_on_timeout_or_relock() {
             "wrong request" => assert!(review
                 .approve(owner, Uuid::new_v4(), (1, false), now)
                 .is_none()),
-            _ => review.cancel(),
+            _ => drop(review),
         }
     }
 }
