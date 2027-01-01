@@ -22,6 +22,7 @@ pub(super) struct Grant {
     pub profiles: Arc<[super::ProfileGrant]>,
     pub expires: Instant,
     pub epoch: u64,
+    pub pm2: bool,
 }
 
 #[derive(Default)]
@@ -105,6 +106,7 @@ impl Pairing {
         id: Uuid,
         profiles: Vec<super::ProfileGrant>,
         epoch: u64,
+        pm2: bool,
     ) -> Result<(), Error> {
         let active = self.0.lock().map_err(|_| Error::AppUnavailable)?;
         let entry = active
@@ -124,6 +126,7 @@ impl Pairing {
                 profiles: profiles.into(),
                 expires: Instant::now() + SESSION_TTL,
                 epoch,
+                pm2,
             }))
             .map_err(|_| Error::ApprovalRequired)
     }
@@ -365,21 +368,21 @@ mod tests {
             }]
         };
         assert_eq!(
-            pairing.approve(Uuid::new_v4(), scope(), 0),
+            pairing.approve(Uuid::new_v4(), scope(), 0, false),
             Err(Error::ApprovalRequired)
         );
         let id = lease.id;
-        pairing.approve(id, scope(), 0).unwrap();
+        pairing.approve(id, scope(), 0, false).unwrap();
         lease.wait_for_review().await.unwrap();
         assert_eq!(lease.grant().unwrap().profiles[0].server_id, "opaque");
         assert_eq!(
-            pairing.approve(id, scope(), 0),
+            pairing.approve(id, scope(), 0, false),
             Err(Error::ApprovalRequired)
         );
         drop(lease);
         let _new_lease = pairing.begin(expected.verify(&left).unwrap()).unwrap();
         assert_eq!(
-            pairing.approve(id, scope(), 0),
+            pairing.approve(id, scope(), 0, false),
             Err(Error::ApprovalRequired)
         );
     }

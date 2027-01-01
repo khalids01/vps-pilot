@@ -56,6 +56,7 @@ pub struct Request {
 pub enum Operation {
     ServersList(ListArgs),
     ServerOverview(OverviewArgs),
+    Pm2Status(Pm2Args),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -96,6 +97,55 @@ pub enum Field {
     Memory,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Pm2Args {
+    pub server_id: String,
+    pub process_id: Option<u32>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Pm2Result {
+    pub daemon: Pm2Daemon,
+    pub processes: Vec<Pm2Process>,
+    pub total: u32,
+    pub truncated: bool,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum Pm2Daemon {
+    NotInstalled,
+    NotRunning,
+    Running,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Pm2Process {
+    pub id: u32,
+    pub name: String,
+    pub status: Pm2ProcessStatus,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum Pm2ProcessStatus {
+    Online,
+    Stopped,
+    Stopping,
+    Launching,
+    Errored,
+    WaitingRestart,
+    Unknown,
+}
+
 pub fn valid_alias(value: &str) -> bool {
     !value.trim().is_empty() && value.chars().count() <= 64 && !value.chars().any(char::is_control)
 }
@@ -126,6 +176,7 @@ impl Request {
                 (1..=MAX_SERVERS).contains(&args.limit)
                     && args.alias.as_deref().is_none_or(valid_alias)
             }
+            Operation::Pm2Status(args) => valid_id(&args.server_id, 96),
             Operation::ServerOverview(args) => {
                 valid_id(&args.server_id, 96)
                     && args.max_age_s.is_none_or(|age| age <= 120)
@@ -161,6 +212,7 @@ pub struct Reply {
 pub enum Outcome {
     ServersList(ListResult),
     ServerOverview(OverviewResult),
+    Pm2Status(Pm2Result),
     Error(Error),
 }
 

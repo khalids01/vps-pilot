@@ -442,3 +442,21 @@ ends on revocation, app lock, socket disconnect, or after 15 minutes. Switching
 focus with device lock enabled can return `APP_LOCKED`. The existing focus
 policy is part of this test. Linux peer identity checks require kernel support
 for `SO_PEERPIDFD` and refuse executables that are group- or world-writable.
+
+### Desktop smoke test for locked overview and PM2
+
+Start the synthetic SSH server in a separate terminal. It listens only on
+loopback, prints its disposable credentials and host fingerprint, and stops
+after 30 minutes or when interrupted.
+
+```sh
+cargo test --locked --manifest-path src-tauri/Cargo.toml --lib \
+  desktop_mcp_fixture -- --ignored --nocapture
+```
+
+Add the printed profile as **Local SSH fixture**, verify its host fingerprint,
+and connect. Use the matching app and plugin 0.2.0 as described in the
+[local MCP guide](../../integrations/chatgpt/README.md). With separate PM2
+consent, the fixture returns a truncated listing of 25 of 26 stopped processes
+and a complete result for process ID 0. The one-shot review can read the same
+fixture's disk and memory using its known opaque server ID.

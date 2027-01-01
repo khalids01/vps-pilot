@@ -109,3 +109,21 @@ local MCP** to stop the bridge.
   with `codex mcp list`.
 
 These steps preserve VPS Pilot profiles, saved credentials, and SSH settings.
+
+## PM2 status and locked overview smoke test
+
+Use matching builds and the plugin package at version 0.2.0. With a connected
+disposable profile, select **Also share PM2 process status** in the normal
+pairing review. Resolve the profile by alias, then call `pm2_status` with its
+ID. A running daemon can report a stopped process. A missing daemon is
+reported separately and will stay stopped. Inventory is capped at 25 matches
+and includes the total and truncation status. PM2 reads have no one-shot
+locked approval.
+
+For locked overview testing, use an approved session with app lock enabled.
+If focus loss blocks initial pairing, issue the first request from a delayed
+local client while VPS Pilot is open and unlocked, then approve it inside
+VPS Pilot. With the known ID in that same session, arm **Review next read** in
+Settings, switch to the client, and ask for disk or memory. Return within
+30 seconds, unlock in VPS Pilot, and approve the shown scope. See the
+[locked-read fixture](../../tests/fixtures/locked-read-review.md) for details.

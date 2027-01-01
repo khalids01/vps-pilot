@@ -41,49 +41,62 @@ pub async fn ssh_pm2_status(
             .map_err(|_| "PM2 channel timed out.")?
             .map_err(|_| "Cannot open PM2 channel.")?
     };
-    let command = format!(
+    let command = status_command(if git {
+        "--git".into()
+    } else {
+        process.map(|id| id.to_string()).unwrap_or_default()
+    });
+    let result = timeout(
+        Duration::from_secs(if git { 60 } else { 30 }),
+        collect_status(&mut channel, command),
+    )
+    .await;
+    let _ = channel.close().await;
+    result
+        .map_err(|_| "PM2 status timed out.".to_string())?
+        .map_err(str::to_string)
+}
+
+pub(super) fn status_command(arguments: String) -> String {
+    let git = arguments == "--git";
+    format!(
         "/usr/bin/python3 -I -S -c {} {}",
         super::docker::quoted(&format!(
             "{}\n{}",
             if git { include_str!("pm2_git.py") } else { "" },
             include_str!("pm2_probe.py")
         )),
-        if git {
-            "--git".into()
-        } else {
-            process.map(|id| id.to_string()).unwrap_or_default()
-        }
-    );
-    let result = timeout(Duration::from_secs(if git { 60 } else { 30 }), async {
-        channel
-            .exec(true, command)
-            .await
-            .map_err(|_| "Cannot read PM2.")?;
-        channel.eof().await.map_err(|_| "Cannot read PM2.")?;
-        let mut output = Vec::new();
-        let mut code = None;
-        while let Some(message) = channel.wait().await {
-            match message {
-                ChannelMsg::Data { data } => {
-                    if output.len() + data.len() > 262144 {
-                        return Err("PM2 response exceeds its limit.");
-                    }
-                    output.extend_from_slice(&data);
+        arguments
+    )
+}
+
+pub(super) async fn collect_status(
+    channel: &mut russh::Channel<client::Msg>,
+    command: String,
+) -> Result<serde_json::Value, &'static str> {
+    channel
+        .exec(true, command)
+        .await
+        .map_err(|_| "Cannot read PM2.")?;
+    channel.eof().await.map_err(|_| "Cannot read PM2.")?;
+    let mut output = Vec::new();
+    let mut code = None;
+    while let Some(message) = channel.wait().await {
+        match message {
+            ChannelMsg::Data { data } => {
+                if output.len() + data.len() > 262144 {
+                    return Err("PM2 response exceeds its limit.");
                 }
-                ChannelMsg::ExitStatus { exit_status } => code = Some(exit_status),
-                _ => {}
+                output.extend_from_slice(&data);
             }
+            ChannelMsg::ExitStatus { exit_status } => code = Some(exit_status),
+            _ => {}
         }
-        if code != Some(0) {
-            return Err("PM2 status unavailable for this account.");
-        }
-        serde_json::from_slice(&output).map_err(|_| "Invalid PM2 response.")
-    })
-    .await;
-    let _ = channel.close().await;
-    result
-        .map_err(|_| "PM2 status timed out.".to_string())?
-        .map_err(str::to_string)
+    }
+    if code != Some(0) {
+        return Err("PM2 status unavailable for this account.");
+    }
+    serde_json::from_slice(&output).map_err(|_| "Invalid PM2 response.")
 }
 
 #[derive(serde::Deserialize, serde::Serialize, Clone)]

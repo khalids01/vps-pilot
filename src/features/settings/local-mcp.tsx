@@ -22,10 +22,11 @@ function Review({
   review: NonNullable<Status["review"]>;
   executable: string;
   busy: boolean;
-  decide: (selection: string[] | null) => Promise<void>;
+  decide: (selection: string[] | null, pm2?: boolean) => Promise<void>;
 }) {
   const profiles = useServerProfiles();
   const [selection, setSelection] = useState<string[]>([]);
+  const [pm2, setPm2] = useState(false);
   return (
     <div className="space-y-3 rounded-lg border border-border/70 p-3">
       <p className="break-all text-sm">
@@ -75,6 +76,18 @@ function Review({
               {profile.name}
             </label>
           ))}
+          <label
+            className="flex items-center gap-2 text-sm"
+            htmlFor="mcp-share-pm2"
+          >
+            <Checkbox
+              id="mcp-share-pm2"
+              checked={pm2}
+              disabled={busy}
+              onCheckedChange={setPm2}
+            />
+            Also share PM2 process status
+          </label>
         </fieldset>
       )}
       <div className="flex gap-2">
@@ -90,7 +103,7 @@ function Review({
           <Button
             size="sm"
             disabled={busy || selection.length === 0}
-            onClick={() => void decide(selection)}
+            onClick={() => void decide(selection, pm2)}
           >
             Approve read access
           </Button>
@@ -214,8 +227,8 @@ export function LocalMcpSettings() {
               review={review}
               executable={current.executable}
               busy={busy}
-              decide={(selection) =>
-                change("mcp_review", { id: review.id, selection })
+              decide={(selection, pm2) =>
+                change("mcp_review", { id: review.id, selection, pm2 })
               }
             />
           )}

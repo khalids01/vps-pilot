@@ -2,7 +2,7 @@ use pilot_contract::{
     framing::{read_frame, write_frame},
     local::{idle_socket_usable, Executable, DIRECTORY, SOCKET},
     Error, Handshake, ListArgs, ListResult, Operation, Outcome, OverviewArgs, OverviewResult,
-    Reply, Request, MAX_REPLY_BYTES, MAX_REQUEST_BYTES, VERSION,
+    Pm2Args, Pm2Result, Reply, Request, MAX_REPLY_BYTES, MAX_REQUEST_BYTES, VERSION,
 };
 use rmcp::{
     handler::server::{common::schema_for_type, wrapper::Parameters},
@@ -56,6 +56,25 @@ impl Companion {
             .await
         {
             Ok(Outcome::ServerOverview(result)) => structured(result),
+            Ok(Outcome::Error(error)) | Err(error) => failure(error),
+            _ => failure(Error::UpdateRequired),
+        }
+    }
+
+    #[tool(description = "Read PM2 process status on an approved connected server. Optionally select one exact PM2 process ID. Requires separate PM2 consent.", input_schema = schema_for_type::<Pm2Args>(), output_schema = schema_for_type::<Pm2Result>(), annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true))]
+    async fn pm2_status(
+        &self,
+        Parameters(args): Parameters<serde_json::Value>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let Ok(args) = serde_json::from_value::<Pm2Args>(args) else {
+            return failure(Error::InvalidRequest);
+        };
+        match self
+            .cancellable_request(Operation::Pm2Status(args), context)
+            .await
+        {
+            Ok(Outcome::Pm2Status(result)) => structured(result),
             Ok(Outcome::Error(error)) | Err(error) => failure(error),
             _ => failure(Error::UpdateRequired),
         }

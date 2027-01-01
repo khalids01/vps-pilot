@@ -98,7 +98,7 @@ def main():
             "threadId": thread_id, "serverName": "vps_pilot", "detail": "toolsAndAuthOnly",
         })
         tools = next(server["tools"] for server in inventory["data"] if server["name"] == "vps_pilot")
-        assert set(tools) == {"servers_list", "server_overview"}, tools
+        assert set(tools) == {"servers_list", "server_overview", "pm2_status"}, tools
 
         def call(name, args):
             result = client.request("mcpServer/tool/call", {
@@ -130,6 +130,14 @@ def main():
         result = call("server_overview", {"server_id": server["server_id"]})
         assert_overview(result)
         assert_overview(call("server_overview", {"server_id": "known-fixture-id"}))
+        inventory = call("pm2_status", {"server_id": "known-fixture-id"})["structuredContent"]
+        assert inventory["daemon"] == "running" and inventory["truncated"]
+        assert len(inventory["processes"]) == 25 and inventory["total"] == 26
+        selected = call("pm2_status", {"server_id": "known-fixture-id", "process_id": 0})["structuredContent"]
+        assert selected == {"daemon": "running", "total": 1, "truncated": False, "processes": [
+            {"id": 0, "name": "disposable-pm2", "status": "stopped"}
+        ]}, selected
+        error(call("pm2_status", {"server_id": "denied-id"}), "TARGET_UNAVAILABLE")
         error(call("server_overview", {"server_id": "denied-id"}), "TARGET_UNAVAILABLE")
         malformed = call("server_overview", {"server_id": "known-fixture-id", "field_canary_secret": True})
         error(malformed, "INVALID_REQUEST")

@@ -310,6 +310,21 @@ impl server::Handler for TestServer {
             self.sudo_verify_channels.insert(channel);
             return Ok(());
         }
+        if data == pm2::status_command("--mcp-status".into()).as_bytes()
+            || data == pm2::status_command("--mcp-status 0".into()).as_bytes()
+        {
+            let all = data == pm2::status_command("--mcp-status".into()).as_bytes();
+            let processes: Vec<_> = (0..if all { 25 } else { 1 }).map(|id| {
+                serde_json::json!({"id": id, "name": "disposable-pm2", "status": "stopped"})
+            }).collect();
+            let response = serde_json::to_vec(&serde_json::json!({
+                "daemon": "running", "processes": processes, "total": if all { 26 } else { 1 }, "truncated": all
+            })).unwrap();
+            session.data(channel, response)?;
+            session.exit_status_request(channel, 0)?;
+            session.close(channel)?;
+            return Ok(());
+        }
         if data == agent_reads::overview_command(true, true).as_bytes()
             || data == agent_reads::overview_command(true, false).as_bytes()
         {
@@ -4115,6 +4130,8 @@ async fn codex_mcp_disposable_ssh() {
         [
             agent_reads::overview_command(true, true),
             agent_reads::overview_command(true, true),
+            pm2::status_command("--mcp-status".into()),
+            pm2::status_command("--mcp-status 0".into()),
         ]
     );
 }
@@ -4183,4 +4200,20 @@ async fn locked_review_fixture_uses_normal_lock_and_exact_native_read() {
     assert_eq!(fixture.commands.lock().unwrap().len(), 1);
     security.lock();
     assert!(!approved.can_release(security.lock_snapshot_test_fixture()));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "Manually connect the desktop to this disposable loopback SSH fixture"]
+async fn desktop_mcp_fixture() {
+    let fixture = Fixture::start(0, None).await;
+    let (_dir, service) = service();
+    let profile = service.save_profile(input(fixture.port)).await.unwrap();
+    let host = service.inspect(&profile.id).await.unwrap().observed;
+    println!(
+        "Local SSH fixture | 127.0.0.1:{} | tester | {FIXTURE_PASSWORD}",
+        fixture.port
+    );
+    println!("Host key: {} {}", host.algorithm, host.fingerprint);
+    tokio::time::sleep(Duration::from_secs(1800)).await;
 }

@@ -195,6 +195,7 @@ pub(crate) async fn mcp_review(
     app: tauri::AppHandle,
     id: String,
     selection: Option<Vec<String>>,
+    pm2: Option<bool>,
 ) -> Result<(), String> {
     let id = Uuid::parse_str(&id).map_err(|_| "Invalid review.")?;
     let bridge = app.state::<Bridge>();
@@ -237,7 +238,7 @@ pub(crate) async fn mcp_review(
     }
     running
         .pairing
-        .approve(id, scope, epoch)
+        .approve(id, scope, epoch, pm2.unwrap_or(false))
         .map_err(|_| "The MCP review expired or was already decided.".into())
 }
 

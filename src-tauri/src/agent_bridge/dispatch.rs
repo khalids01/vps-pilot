@@ -54,6 +54,12 @@ pub(super) async fn run_read(
             .await
             .map(Outcome::ServersList)
             .unwrap_or_else(Outcome::Error),
+        Operation::Pm2Status(args) if grant.pm2 => ssh
+            .approved_pm2_status(&grant.profiles, &args, budget)
+            .await
+            .map(Outcome::Pm2Status)
+            .unwrap_or_else(Outcome::Error),
+        Operation::Pm2Status(_) => Outcome::Error(Error::ApprovalRequired),
         Operation::ServerOverview(args) => ssh
             .approved_server_overview(&grant.profiles, &args, budget)
             .await
@@ -343,6 +349,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pm2_requires_separate_consent() {
+        let directory = tempfile::tempdir().unwrap();
+        let ssh = SshService::new(directory.path().join("profiles"));
+        let grant = Grant {
+            profiles: Arc::new([]),
+            expires: std::time::Instant::now() + Duration::from_secs(1),
+            epoch: 0,
+            pm2: false,
+        };
+        let operation = Operation::Pm2Status(pilot_contract::Pm2Args {
+            server_id: "fixture".into(),
+            process_id: None,
+        });
+        assert!(matches!(
+            run_read(&ssh, &grant, operation, Duration::from_secs(1)).await,
+            Outcome::Error(Error::ApprovalRequired)
+        ));
+    }
+
+    #[tokio::test]
     async fn focus_lock_during_read_discards_data_and_revokes_pairing() {
         desktop_review_fixture(None).await;
     }
@@ -396,6 +422,7 @@ mod tests {
                     alias: "fixture".into(),
                 }],
                 authority.epoch().unwrap(),
+                false,
             )
             .unwrap();
         let handshake: Handshake =

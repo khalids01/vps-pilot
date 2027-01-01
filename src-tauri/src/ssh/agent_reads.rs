@@ -388,6 +388,55 @@ impl SshService {
         .unwrap_or(Err(Error::Timeout))
     }
 
+    pub(crate) async fn approved_pm2_status(
+        &self,
+        approved: &[ApprovedServer],
+        args: &pilot_contract::Pm2Args,
+        budget: Duration,
+    ) -> Result<pilot_contract::Pm2Result, Error> {
+        let pinned = self.pin_approved_server(approved, &args.server_id).await?;
+        let lease = self.agent_probe_slots.acquire(&pinned.profile_id)?;
+        let handle = Arc::clone(&pinned.handle);
+        let process_id = args.process_id;
+        let command = pm2::status_command(match process_id {
+            Some(id) => format!("--mcp-status {id}"),
+            None => "--mcp-status".into(),
+        });
+        let (mut reply, result) = oneshot::channel();
+        tokio::spawn(async move {
+            let _lease = lease;
+            // Finish opening before checking cancellation so a late channel can be closed.
+            let mut channel = match timeout(NETWORK_TIMEOUT, handle.channel_open_session()).await {
+                Ok(Ok(channel)) => channel,
+                Ok(Err(_)) => {
+                    let _ = reply.send(Err(Error::Disconnected));
+                    return;
+                }
+                Err(_) => {
+                    let _ = reply.send(Err(Error::Timeout));
+                    return;
+                }
+            };
+            let response = tokio::select! {
+                biased;
+                _ = reply.closed() => None,
+                result = timeout(budget, pm2::collect_status(&mut channel, command)) => Some(
+                    result.map_err(|_| Error::Timeout).and_then(|value| value.map_err(|_| Error::Unsupported))
+                ),
+            };
+            if let Some(response) = response {
+                let _ = reply.send(response);
+            }
+            let _ = timeout(Duration::from_secs(2), channel.close()).await;
+        });
+        let raw = timeout(budget, result)
+            .await
+            .map_err(|_| Error::Timeout)?
+            .map_err(|_| Error::Disconnected)??;
+        self.revalidate_pinned_server(&pinned).await?;
+        pm2_projection(raw, process_id)
+    }
+
     pub(crate) async fn list_approved_servers(
         &self,
         approved: &[ApprovedServer],
@@ -450,6 +499,29 @@ impl SshService {
     }
 }
 
+// Keep the MCP projection allowlisted even if the SSH peer returns extra data.
+fn pm2_projection(
+    raw: serde_json::Value,
+    process_id: Option<u32>,
+) -> Result<pilot_contract::Pm2Result, Error> {
+    use pilot_contract::{Pm2Daemon, Pm2Result};
+    let result: Pm2Result = serde_json::from_value(raw).map_err(|_| Error::NoFreshData)?;
+    let expected = result.total.min(25) as usize;
+    if result.processes.len() != expected
+        || result.truncated != (result.total > 25)
+        || (process_id.is_some() && result.total > 1)
+        || (result.daemon != Pm2Daemon::Running && result.total != 0)
+        || result.processes.iter().any(|row| {
+            process_id.is_some_and(|id| row.id != id)
+                || row.name.chars().count() > 64
+                || row.name.chars().any(char::is_control)
+        })
+    {
+        return Err(Error::NoFreshData);
+    }
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -461,6 +533,21 @@ mod tests {
             server_id: server_id.into(),
             alias: "staging".into(),
         }
+    }
+
+    #[test]
+    fn pm2_projection_distinguishes_missing_daemon_and_refuses_extra_data() {
+        let missing = serde_json::json!({"daemon": "not_running", "processes": [], "total": 0, "truncated": false});
+        assert_eq!(
+            pm2_projection(missing.clone(), None).unwrap().daemon,
+            pilot_contract::Pm2Daemon::NotRunning
+        );
+        let mut unsafe_reply = missing;
+        unsafe_reply["logs"] = serde_json::json!("secret-canary");
+        assert_eq!(
+            pm2_projection(unsafe_reply, None).unwrap_err(),
+            Error::NoFreshData
+        );
     }
 
     #[test]

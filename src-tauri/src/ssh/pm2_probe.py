@@ -1,15 +1,89 @@
 """Read-only PM2 projection. Never returns process environment or raw jlist."""
 import json,os,pathlib,subprocess,sys
 
+# Connect only to a pre-existing PM2 daemon. The CLI can spawn a daemon
+# when the socket is stale, so the MCP path uses PM2's own RPC client modules.
+MCP_STATUS = r"""
+const path = require('path');
+const [root, socket, selected] = process.argv.slice(1);
+const fromPm2 = require('module').createRequire(path.join(root, 'package.json'));
+function pm2Module(name) {
+    const bundled = path.join(root, 'modules', name);
+    return require('fs').existsSync(bundled) ? require(bundled) : fromPm2(name);
+}
+const axon = pm2Module('pm2-axon');
+const rpc = pm2Module('pm2-axon-rpc');
+const connection = axon.socket('req');
+const client = new rpc.Client(connection);
+const states = new Set(['online', 'stopped', 'stopping', 'launching', 'errored', 'waiting_restart']);
+function finish(result) {
+    console.log(JSON.stringify(result));
+    connection.close();
+}
+connection.once('error', (error) => {
+    if (error.code !== 'ENOENT' && error.code !== 'ECONNREFUSED') process.exit(1);
+    finish({daemon: 'not_running', processes: [], total: 0, truncated: false});
+});
+connection.once('connect', () => client.call('getMonitorData', {}, (error, rows) => {
+    if (error || !Array.isArray(rows)) process.exit(1);
+    const matches = rows.filter((item) => selected === '' || item.pm_id === Number(selected));
+    const processes = matches.slice(0, 25).map((item) => {
+        const status = String(item.pm2_env?.status || '').replaceAll(' ', '_');
+        return {
+            id: item.pm_id,
+            name: Array.from(String(item.name ?? '')).filter(c => !/[\p{C}]/u.test(c)).slice(0, 64).join(''),
+            status: states.has(status) ? status : 'unknown'
+        };
+    });
+    finish({daemon: 'running', processes, total: matches.length, truncated: matches.length > 25});
+}));
+connection.connect(socket);
+"""
+
+def mcp_status(pm2, env, daemon, selected):
+    import socket as sockets
+    import stat
+
+    def empty(state):
+        return {'daemon': state, 'processes': [], 'total': 0, 'truncated': False}
+
+    if pm2 is None:
+        return empty('not_installed')
+    socket = daemon / 'rpc.sock'
+    try:
+        info = socket.stat(follow_symlinks=False)
+    except FileNotFoundError:
+        return empty('not_running')
+    if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.geteuid():
+        raise ValueError('Unexpected PM2 socket')
+    with sockets.socket(sockets.AF_UNIX) as probe:
+        probe.settimeout(1)
+        try:
+            probe.connect(str(socket))
+        except (ConnectionRefusedError, FileNotFoundError):
+            return empty('not_running')
+    node = subprocess.run(
+        ['node', '-e', MCP_STATUS, str(pm2.resolve().parent.parent), str(socket), selected],
+        capture_output=True, env=env, timeout=5, check=True,
+    )
+    if len(node.stdout) > 16384:
+        raise ValueError('PM2 output limit exceeded')
+    return json.loads(node.stdout)
+
 def main():
     home=pathlib.Path.home()
     roots=[home/'.local/bin',home/'.npm-global/bin',pathlib.Path('/usr/local/bin'),pathlib.Path('/usr/bin')]
     roots+=sorted((home/'.nvm/versions/node').glob('*/bin'),reverse=True)
     candidates=[p/'pm2' for p in roots if (p/'pm2').is_file()]
-    if not candidates: return {'installed':False,'processes':[]}
+    if not candidates:
+        if sys.argv[1:2] == ['--mcp-status']:
+            return mcp_status(None, None, None, '')
+        return {'installed':False,'processes':[]}
     pm2=candidates[0];env={**os.environ,'PATH':str(pm2.parent)+':'+':'.join(map(str,[p for p in roots if '.nvm/' in str(p)]+roots))+':/bin','NO_COLOR':'1'}
     # Avoid starting a PM2 daemon merely by inspecting an account.
     daemon=pathlib.Path(env.get('PM2_HOME',str(home/'.pm2')))
+    if sys.argv[1:2] == ['--mcp-status']:
+        return mcp_status(pm2, env, daemon, sys.argv[2] if len(sys.argv) > 2 else '')
     if not (daemon/'rpc.sock').exists(): return {'installed':True,'processes':[]}
     result=subprocess.run([str(pm2),'jlist'],capture_output=True,env=env,timeout=20)
     if result.returncode or len(result.stdout)>4*1024*1024: raise ValueError('Cannot read PM2 processes')

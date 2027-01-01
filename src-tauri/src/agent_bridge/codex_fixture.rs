@@ -102,6 +102,7 @@ pub(crate) async fn verify(ssh: SshService, profile: crate::ssh::store::Profile)
                                 alias: "fixture".into(),
                             }],
                             authority.epoch().unwrap(),
+                            true,
                         )
                         .unwrap();
                     approved = true;
